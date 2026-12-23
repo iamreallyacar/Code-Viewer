@@ -644,8 +644,7 @@ body {
   touch-action: none;
 }
 
-.spatial-svg.panning,
-.spatial-svg.dragging {
+.spatial-svg.panning {
   cursor: grabbing;
 }
 
@@ -676,12 +675,39 @@ body {
 }
 
 .spatial-node {
-  cursor: grab;
+  cursor: pointer;
   transition: opacity 160ms ease;
 }
 
-.spatial-node:active {
-  cursor: grabbing;
+.unconnected-band-rect {
+  fill: rgba(15, 23, 42, 0.55);
+  stroke: rgba(100, 116, 139, 0.35);
+  stroke-width: 1;
+  stroke-dasharray: 5 5;
+}
+
+.unconnected-band-label {
+  fill: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.hop-ring-circle {
+  fill: none;
+  stroke: rgba(56, 189, 248, 0.22);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 6;
+  pointer-events: none;
+}
+
+.hop-ring-label {
+  fill: rgba(148, 163, 184, 0.7);
+  font-size: 10px;
+  font-weight: 600;
+  pointer-events: none;
 }
 
 .spatial-node-label {

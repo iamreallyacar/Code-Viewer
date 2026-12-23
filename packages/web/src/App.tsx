@@ -12,7 +12,7 @@ import {
 } from './lenses';
 import {
   computeLightingState,
-  computeSpatialLayout,
+  computePerspectiveLayout,
   type SpatialMode,
 } from './spatial';
 import type { GraphNode, StrataGraph } from './types';
@@ -50,7 +50,6 @@ export function App() {
   const [suppressNoise, setSuppressNoise] = useState<boolean>(false);
   const [showRulesOverlay, setShowRulesOverlay] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [resetCounter, setResetCounter] = useState<number>(0);
 
   useEffect(() => {
     fetch('/strata.graph.json')
@@ -78,10 +77,23 @@ export function App() {
     return entryPoints[0]?.id ?? null;
   }, [flowAnchorId, graph, entryPoints]);
 
+  const overlayActive =
+    showRulesOverlay &&
+    (activeLens === 'architecture' ||
+      activeLens === 'execution_flow' ||
+      activeLens === 'data_lifecycle');
+
   const spatialLayout = useMemo(() => {
     if (!graph) return null;
-    return computeSpatialLayout(graph, spatialMode);
-  }, [graph, spatialMode]);
+    return computePerspectiveLayout(graph, {
+      lens: activeLens,
+      mode: spatialMode,
+      selectedNodeId,
+      flowAnchorId: effectiveFlowAnchorId,
+      entityFilterId,
+      hopDepth,
+    });
+  }, [graph, activeLens, spatialMode, selectedNodeId, effectiveFlowAnchorId, entityFilterId, hopDepth]);
 
   const lighting = useMemo(() => {
     if (!graph) return null;
@@ -93,6 +105,7 @@ export function App() {
       entityFilterId,
       hopDepth,
       isolateImpact,
+      overlayActive,
     });
   }, [
     graph,
@@ -103,6 +116,7 @@ export function App() {
     entityFilterId,
     hopDepth,
     isolateImpact,
+    overlayActive,
   ]);
 
   const blastRadius = useMemo(() => {
@@ -136,12 +150,6 @@ export function App() {
     return getVerificationSummary(graph, selectedNodeId);
   }, [graph, selectedNodeId]);
 
-  const overlayActive =
-    showRulesOverlay &&
-    (activeLens === 'architecture' ||
-      activeLens === 'execution_flow' ||
-      activeLens === 'data_lifecycle');
-
   const handleFocusNode = (nodeId: string) => {
     setSelectedNodeId(nodeId);
     setFocusTargetId(nodeId);
@@ -169,13 +177,6 @@ export function App() {
     }
   };
 
-  const handleResetLayout = () => {
-    setZoom(0.75);
-    setSelectedNodeId(null);
-    setFocusTargetId(null);
-    setResetCounter((c) => c + 1);
-  };
-
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -184,18 +185,20 @@ export function App() {
           {graph && <span className="repo-name">{graph.repoName}</span>}
         </div>
 
-        <div className="mode-switcher" role="group" aria-label="Spatial mode">
-          {MODE_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              className={spatialMode === opt.id ? 'lens-btn active' : 'lens-btn'}
-              onClick={() => setSpatialMode(opt.id)}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
+        {activeLens === 'architecture' && (
+          <div className="mode-switcher" role="group" aria-label="Spatial mode">
+            {MODE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={spatialMode === opt.id ? 'lens-btn active' : 'lens-btn'}
+                onClick={() => setSpatialMode(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="lens-switcher" role="tablist" aria-label="Perspective lighting modes">
           {LENS_OPTIONS.map((option) => (
@@ -359,15 +362,6 @@ export function App() {
           >
             {suppressNoise ? 'Noise Hidden' : 'Hide Noise'}
           </button>
-
-          <button
-            type="button"
-            className="toggle-btn"
-            onClick={handleResetLayout}
-            title="Reset dragged node positions and camera"
-          >
-            Reset Layout
-          </button>
         </div>
       </header>
 
@@ -381,6 +375,7 @@ export function App() {
             <SpatialCanvas
               graph={graph}
               layout={spatialLayout}
+              activeLens={activeLens}
               mode={spatialMode}
               lighting={lighting}
               selectedNodeId={selectedNodeId}
@@ -390,7 +385,6 @@ export function App() {
               suppressNoise={suppressNoise}
               overlayActive={overlayActive}
               focusTargetId={focusTargetId}
-              resetCounter={resetCounter}
             />
           )}
         </section>

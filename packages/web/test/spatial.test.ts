@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   computeCurvedEdgePath,
   computeLightingState,
+  computePerspectiveLayout,
   computeSpatialLayout,
   computeTerritoryHulls,
   depthOfFieldEdgeOpacity,
   depthOfFieldNodeOpacity,
   getEdgeStrokeWidth,
+  getVisibleEdgesForPerspective,
   zoomToFocalLevel,
 } from '../src/spatial';
 import type { StrataGraph } from '../src/types';
@@ -229,5 +231,182 @@ describe('Spatial Engine (v2)', () => {
     expect(blast.nodes.get('l4:ui:checkout')!.role).toBe('upstream');
     expect(blast.nodes.get('l4:db:order')!.role).toBe('downstream');
     expect(blast.nodes.get('l1:datastore:postgres')!.opacity).toBeLessThan(0.1);
+  });
+});
+
+describe('v3 Perspective-Driven Layouts & Strict Edge Ownership', () => {
+  const richGraph: StrataGraph = {
+    ...multiLevelGraph,
+    nodes: [
+      ...multiLevelGraph.nodes,
+      {
+        id: 'l4:svc:reader',
+        name: 'OrderReaderService',
+        abstractionLevel: 'L4',
+        kind: 'service',
+        parentId: 'l3:cap:checkout',
+        contract: {},
+        sideEffects: { readsDb: ['Order'], writesDb: [], callsExternal: [], readsEnv: [], mutatesState: [] },
+        metrics: { fanIn: 0, fanOut: 1, branchDensity: 1, testTouchCount: 0 },
+        sourceRefs: [],
+      },
+      {
+        id: 'l2:seam:openapi',
+        name: 'OpenAPI /api',
+        abstractionLevel: 'L2',
+        kind: 'seam',
+        parentId: 'l1:system:shop',
+        contract: {},
+        sideEffects: { readsDb: [], writesDb: [], callsExternal: [], readsEnv: [], mutatesState: [] },
+        metrics: { fanIn: 1, fanOut: 1, branchDensity: 0, testTouchCount: 0 },
+        sourceRefs: [],
+      },
+      {
+        id: 'l4:test:checkout',
+        name: 'checkout.test.ts',
+        abstractionLevel: 'L4',
+        kind: 'test_suite',
+        parentId: 'l2:container:web',
+        contract: {},
+        sideEffects: { readsDb: [], writesDb: [], callsExternal: [], readsEnv: [], mutatesState: [] },
+        metrics: { fanIn: 0, fanOut: 1, branchDensity: 0, testTouchCount: 0 },
+        sourceRefs: [],
+      },
+    ],
+    edges: [
+      ...multiLevelGraph.edges,
+      { id: 'e:reader:order', source: 'l4:svc:reader', target: 'l4:db:order', kind: 'READS_ENTITY' },
+      { id: 'e:api:seam', source: 'l4:api:checkout', target: 'l2:seam:openapi', kind: 'IMPLEMENTS_CONTRACT' },
+      { id: 'e:ui:seam', source: 'l4:ui:checkout', target: 'l2:seam:openapi', kind: 'CONSUMES_CONTRACT' },
+      { id: 'e:test:api', source: 'l4:test:checkout', target: 'l4:api:checkout', kind: 'TESTS' },
+    ],
+  };
+
+  it('enforces strict per-perspective edge ownership and gates TESTS edges on overlayActive', () => {
+    const archEdges = getVisibleEdgesForPerspective(richGraph, {
+      lens: 'architecture',
+      zoom: 0.75,
+      selectedNodeId: null,
+      flowAnchorId: null,
+      entityFilterId: null,
+      hopDepth: 1,
+      isolateImpact: false,
+      overlayActive: false,
+    });
+    expect(archEdges.map((e) => e.kind)).not.toContain('WRITES_ENTITY');
+    expect(archEdges.map((e) => e.kind)).not.toContain('READS_ENTITY');
+    expect(archEdges.map((e) => e.kind)).not.toContain('TESTS');
+    expect(archEdges.map((e) => e.id)).toContain('e:ui:api');
+    expect(archEdges.map((e) => e.id)).toContain('e:api:seam');
+
+    const archWithOverlay = getVisibleEdgesForPerspective(richGraph, {
+      lens: 'architecture',
+      zoom: 0.75,
+      selectedNodeId: null,
+      flowAnchorId: null,
+      entityFilterId: null,
+      hopDepth: 1,
+      isolateImpact: false,
+      overlayActive: true,
+    });
+    expect(archWithOverlay.map((e) => e.id)).toContain('e:test:api');
+
+    const dataEdges = getVisibleEdgesForPerspective(richGraph, {
+      lens: 'data_lifecycle',
+      zoom: 0.75,
+      selectedNodeId: null,
+      flowAnchorId: null,
+      entityFilterId: null,
+      hopDepth: 1,
+      isolateImpact: false,
+      overlayActive: false,
+    });
+    expect(dataEdges.every((e) => e.kind === 'READS_ENTITY' || e.kind === 'WRITES_ENTITY' || e.kind === 'MUTATES_STATE')).toBe(true);
+    expect(dataEdges.map((e) => e.id)).not.toContain('e:ui:api');
+
+    const contractDefaultEdges = getVisibleEdgesForPerspective(richGraph, {
+      lens: 'contracts_blast_radius',
+      zoom: 0.75,
+      selectedNodeId: null,
+      flowAnchorId: null,
+      entityFilterId: null,
+      hopDepth: 1,
+      isolateImpact: false,
+      overlayActive: false,
+    });
+    expect(contractDefaultEdges.every((e) => e.kind === 'IMPLEMENTS_CONTRACT' || e.kind === 'CONSUMES_CONTRACT')).toBe(true);
+  });
+
+  it('computes deterministic left-to-right Execution Flow layout with Unconnected band', () => {
+    const layout1 = computePerspectiveLayout(richGraph, {
+      lens: 'execution_flow',
+      mode: 'territories',
+      selectedNodeId: null,
+      flowAnchorId: 'l4:ui:checkout',
+      entityFilterId: null,
+      hopDepth: 1,
+    });
+    const layout2 = computePerspectiveLayout(richGraph, {
+      lens: 'execution_flow',
+      mode: 'territories',
+      selectedNodeId: null,
+      flowAnchorId: 'l4:ui:checkout',
+      entityFilterId: null,
+      hopDepth: 1,
+    });
+    expect(layout1.nodes.map((n) => [n.node.id, n.x, n.y])).toEqual(
+      layout2.nodes.map((n) => [n.node.id, n.x, n.y]),
+    );
+
+    const uiPos = layout1.positions.get('l4:ui:checkout')!;
+    const apiPos = layout1.positions.get('l4:api:checkout')!;
+    const dbPos = layout1.positions.get('l4:db:order')!;
+    expect(uiPos.x).toBeLessThan(apiPos.x);
+    expect(apiPos.x).toBeLessThan(dbPos.x);
+
+    expect(layout1.unconnectedBand).toBeDefined();
+    expect(layout1.unconnectedBand!.nodeIds.has('l4:svc:reader')).toBe(true);
+    const bandNodePos = layout1.positions.get('l4:svc:reader')!;
+    expect(bandNodePos.y).toBeGreaterThan(Math.max(uiPos.y, apiPos.y, dbPos.y));
+  });
+
+  it('computes entity-centered Data Lifecycle layout with readers left, entities center, writers right', () => {
+    const layout = computePerspectiveLayout(richGraph, {
+      lens: 'data_lifecycle',
+      mode: 'territories',
+      selectedNodeId: null,
+      flowAnchorId: null,
+      entityFilterId: 'l4:db:order',
+      hopDepth: 1,
+    });
+
+    const readerPos = layout.positions.get('l4:svc:reader')!;
+    const entityPos = layout.positions.get('l4:db:order')!;
+    const writerPos = layout.positions.get('l4:api:checkout')!;
+    expect(readerPos.x).toBeLessThan(entityPos.x);
+    expect(entityPos.x).toBe(0);
+    expect(writerPos.x).toBeGreaterThan(entityPos.x);
+    expect(layout.unconnectedBand?.nodeIds.has('l4:ui:checkout')).toBe(true);
+  });
+
+  it('computes concentric hop rings for focused Contracts & Blast Radius layout', () => {
+    const layout = computePerspectiveLayout(richGraph, {
+      lens: 'contracts_blast_radius',
+      mode: 'territories',
+      selectedNodeId: 'l4:api:checkout',
+      flowAnchorId: null,
+      entityFilterId: null,
+      hopDepth: 1,
+    });
+
+    const anchorPos = layout.positions.get('l4:api:checkout')!;
+    expect(anchorPos).toEqual({ x: 0, y: 0 });
+    expect(layout.hopRings?.length).toBeGreaterThanOrEqual(1);
+
+    const upstreamPos = layout.positions.get('l4:ui:checkout')!;
+    const downstreamPos = layout.positions.get('l4:db:order')!;
+    expect(upstreamPos.x).toBeLessThan(0);
+    expect(downstreamPos.x).toBeGreaterThan(0);
+    expect(layout.unconnectedBand?.nodeIds.has('l1:datastore:postgres')).toBe(true);
   });
 });

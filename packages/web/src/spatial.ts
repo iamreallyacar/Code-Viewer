@@ -41,6 +41,20 @@ export interface ContainmentTether {
   levelNum: 1 | 2 | 3 | 4;
 }
 
+export interface UnconnectedBand {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  count: number;
+  nodeIds: Set<string>;
+}
+
+export interface HopRingGuide {
+  hop: number;
+  radius: number;
+}
+
 export interface SpatialLayout {
   mode: SpatialMode;
   nodes: SpatialNodeLayout[];
@@ -48,6 +62,8 @@ export interface SpatialLayout {
   positions: Map<string, Point>;
   tethers: ContainmentTether[];
   bounds: { minX: number; minY: number; maxX: number; maxY: number; width: number; height: number };
+  unconnectedBand?: UnconnectedBand;
+  hopRings?: HopRingGuide[];
 }
 
 export type NodeLightingRole = 'normal' | 'anchor' | 'upstream' | 'downstream' | 'boundary';
@@ -79,7 +95,45 @@ export interface LightingOptions {
   entityFilterId: string | null;
   hopDepth: HopDepth;
   isolateImpact: boolean;
+  overlayActive?: boolean;
 }
+
+export interface PerspectiveLayoutOptions {
+  lens: LensId;
+  mode: SpatialMode;
+  selectedNodeId: string | null;
+  flowAnchorId: string | null;
+  entityFilterId: string | null;
+  hopDepth: HopDepth;
+}
+
+const ARCHITECTURE_EDGE_KINDS = new Set([
+  'CALLS_HTTP',
+  'CALLS_INTERNAL',
+  'CALLS_EXTERNAL',
+  'IMPLEMENTS_CONTRACT',
+  'CONSUMES_CONTRACT',
+]);
+
+const EXECUTION_FLOW_EDGE_KINDS = new Set([
+  'CALLS_HTTP',
+  'CALLS_INTERNAL',
+  'CALLS_EXTERNAL',
+  'READS_ENTITY',
+  'WRITES_ENTITY',
+  'MUTATES_STATE',
+]);
+
+const DATA_LIFECYCLE_EDGE_KINDS = new Set([
+  'READS_ENTITY',
+  'WRITES_ENTITY',
+  'MUTATES_STATE',
+]);
+
+const CONTRACT_EDGE_KINDS = new Set([
+  'IMPLEMENTS_CONTRACT',
+  'CONSUMES_CONTRACT',
+]);
 
 export function levelToNumber(level: AbstractionLevel): 1 | 2 | 3 | 4 {
   switch (level) {
@@ -631,16 +685,20 @@ export function computeLightingState(graph: StrataGraph, options: LightingOption
     }
   }
 
+  const showTests = Boolean(options.overlayActive);
+
   if (options.lens === 'execution_flow') {
     const sub = getExecutionFlowSubgraph(graph, options.flowAnchorId);
     const activeNodes = new Set(sub.nodes.map((n) => n.id));
-    const activeEdges = new Set(sub.edges.map((e) => e.id));
+    const activeEdges = new Set(
+      sub.edges.filter((e) => EXECUTION_FLOW_EDGE_KINDS.has(e.kind)).map((e) => e.id),
+    );
 
     for (const node of graph.nodes) {
       const inFlow = activeNodes.has(node.id);
       const isAnchor = node.id === sub.activeAnchorId;
       nodeLighting.set(node.id, {
-        opacity: inFlow ? 1.0 : 0.12,
+        opacity: inFlow ? 1.0 : 0.24,
         highlighted: inFlow,
         dimmed: !inFlow,
         role: isAnchor ? 'anchor' : 'normal',
@@ -648,11 +706,17 @@ export function computeLightingState(graph: StrataGraph, options: LightingOption
     }
     for (const edge of graph.edges) {
       if (edge.kind === 'CONTAINS') continue;
-      const inFlow = activeEdges.has(edge.id);
+      if (edge.kind === 'TESTS') {
+        if (showTests) {
+          edgeLighting.set(edge.id, { opacity: 0.55, highlighted: false, dimmed: false });
+        }
+        continue;
+      }
+      if (!activeEdges.has(edge.id)) continue;
       edgeLighting.set(edge.id, {
-        opacity: inFlow ? 0.95 : 0.05,
-        highlighted: inFlow,
-        dimmed: !inFlow,
+        opacity: 0.95,
+        highlighted: true,
+        dimmed: false,
       });
     }
     return { focalLevel, nodes: nodeLighting, edges: edgeLighting };
@@ -661,13 +725,15 @@ export function computeLightingState(graph: StrataGraph, options: LightingOption
   if (options.lens === 'data_lifecycle') {
     const sub = getDataLifecycleSubgraph(graph, options.entityFilterId);
     const activeNodes = new Set(sub.nodes.map((n) => n.id));
-    const activeEdges = new Set(sub.edges.map((e) => e.id));
+    const activeEdges = new Set(
+      sub.edges.filter((e) => DATA_LIFECYCLE_EDGE_KINDS.has(e.kind)).map((e) => e.id),
+    );
 
     for (const node of graph.nodes) {
       const inLifecycle = activeNodes.has(node.id);
       const isEntity = node.kind === 'db_entity' || node.kind === 'datastore';
       nodeLighting.set(node.id, {
-        opacity: inLifecycle ? 1.0 : 0.12,
+        opacity: inLifecycle ? 1.0 : 0.24,
         highlighted: inLifecycle,
         dimmed: !inLifecycle,
         role: inLifecycle && isEntity ? 'anchor' : 'normal',
@@ -675,11 +741,17 @@ export function computeLightingState(graph: StrataGraph, options: LightingOption
     }
     for (const edge of graph.edges) {
       if (edge.kind === 'CONTAINS') continue;
-      const inLifecycle = activeEdges.has(edge.id);
+      if (edge.kind === 'TESTS') {
+        if (showTests) {
+          edgeLighting.set(edge.id, { opacity: 0.55, highlighted: false, dimmed: false });
+        }
+        continue;
+      }
+      if (!activeEdges.has(edge.id)) continue;
       edgeLighting.set(edge.id, {
-        opacity: inLifecycle ? 0.95 : 0.05,
-        highlighted: inLifecycle,
-        dimmed: !inLifecycle,
+        opacity: 0.95,
+        highlighted: true,
+        dimmed: false,
       });
     }
     return { focalLevel, nodes: nodeLighting, edges: edgeLighting };
@@ -690,6 +762,14 @@ export function computeLightingState(graph: StrataGraph, options: LightingOption
       options.selectedNodeId && nodeById.has(options.selectedNodeId)
         ? computeBlastRadius(graph, options.selectedNodeId, options.hopDepth)
         : null;
+
+    const contractConnectedIds = new Set<string>();
+    for (const edge of graph.edges) {
+      if (CONTRACT_EDGE_KINDS.has(edge.kind)) {
+        contractConnectedIds.add(edge.source);
+        contractConnectedIds.add(edge.target);
+      }
+    }
 
     for (const node of graph.nodes) {
       const isBoundary = isBoundarySeamNode(node);
@@ -708,17 +788,17 @@ export function computeLightingState(graph: StrataGraph, options: LightingOption
                   ? 'boundary'
                   : 'normal';
         nodeLighting.set(node.id, {
-          opacity: isImpacted ? 1.0 : options.isolateImpact ? 0.04 : 0.14,
+          opacity: isImpacted ? 1.0 : options.isolateImpact ? 0.04 : 0.24,
           highlighted: isImpacted,
           dimmed: !isImpacted,
           role,
         });
       } else {
-        const baseOp = depthOfFieldNodeOpacity(levelToNumber(node.abstractionLevel), focalLevel);
+        const inSeamView = isBoundary || contractConnectedIds.has(node.id);
         nodeLighting.set(node.id, {
-          opacity: isBoundary ? Math.max(0.85, baseOp) : baseOp * 0.65,
+          opacity: inSeamView ? (isBoundary ? 1.0 : 0.82) : 0.24,
           highlighted: isBoundary,
-          dimmed: !isBoundary,
+          dimmed: !inSeamView,
           role: isBoundary ? 'boundary' : 'normal',
         });
       }
@@ -726,37 +806,40 @@ export function computeLightingState(graph: StrataGraph, options: LightingOption
 
     for (const edge of graph.edges) {
       if (edge.kind === 'CONTAINS') continue;
+      if (edge.kind === 'TESTS') {
+        if (showTests) {
+          edgeLighting.set(edge.id, { opacity: 0.55, highlighted: false, dimmed: false });
+        }
+        continue;
+      }
+      const isContractEdge = CONTRACT_EDGE_KINDS.has(edge.kind);
       if (blast) {
         const isImpacted = blast.impactedEdgeIds.has(edge.id);
+        if (options.isolateImpact) {
+          if (!isImpacted) continue;
+        } else if (!isImpacted && !isContractEdge) {
+          continue;
+        }
         edgeLighting.set(edge.id, {
-          opacity: isImpacted ? 0.95 : options.isolateImpact ? 0.02 : 0.06,
+          opacity: isImpacted ? 0.95 : 0.25,
           highlighted: isImpacted,
           dimmed: !isImpacted,
         });
       } else {
-        const src = nodeById.get(edge.source);
-        const tgt = nodeById.get(edge.target);
-        const op =
-          src && tgt
-            ? depthOfFieldEdgeOpacity(
-                levelToNumber(src.abstractionLevel),
-                levelToNumber(tgt.abstractionLevel),
-                focalLevel,
-              )
-            : 0.2;
-        edgeLighting.set(edge.id, { opacity: op, highlighted: false, dimmed: false });
+        if (!isContractEdge) continue;
+        edgeLighting.set(edge.id, { opacity: 0.85, highlighted: true, dimmed: false });
       }
     }
     return { focalLevel, nodes: nodeLighting, edges: edgeLighting };
   }
 
-  // Architecture lens (default): Depth-of-Field + Focus-in-Context
+  // Architecture lens (default): Depth-of-Field + Focus-in-Context + strict Architecture edge ownership
   const connectedNodeIds = new Set<string>();
   const connectedEdgeIds = new Set<string>();
   if (selectedNode) {
     connectedNodeIds.add(selectedNode.id);
     for (const edge of graph.edges) {
-      if (edge.kind === 'CONTAINS') continue;
+      if (!ARCHITECTURE_EDGE_KINDS.has(edge.kind)) continue;
       if (edge.source === selectedNode.id || edge.target === selectedNode.id) {
         connectedEdgeIds.add(edge.id);
         connectedNodeIds.add(edge.source);
@@ -812,6 +895,13 @@ export function computeLightingState(graph: StrataGraph, options: LightingOption
 
   for (const edge of graph.edges) {
     if (edge.kind === 'CONTAINS') continue;
+    if (edge.kind === 'TESTS') {
+      if (showTests) {
+        edgeLighting.set(edge.id, { opacity: 0.55, highlighted: false, dimmed: false });
+      }
+      continue;
+    }
+    if (!ARCHITECTURE_EDGE_KINDS.has(edge.kind)) continue;
     const src = nodeById.get(edge.source);
     const tgt = nodeById.get(edge.target);
     if (!src || !tgt) continue;
@@ -843,4 +933,390 @@ export function computeLightingState(graph: StrataGraph, options: LightingOption
   }
 
   return { focalLevel, nodes: nodeLighting, edges: edgeLighting };
+}
+
+export function getVisibleEdgesForPerspective(
+  graph: StrataGraph,
+  options: LightingOptions,
+): GraphEdge[] {
+  const lighting = computeLightingState(graph, options);
+  return graph.edges.filter((edge) => lighting.edges.has(edge.id));
+}
+
+function finalizePerspectiveLayout(
+  graph: StrataGraph,
+  mode: SpatialMode,
+  positions: Map<string, Point>,
+  unconnectedNodes: GraphNode[],
+  mainMaxY: number,
+  hopRings?: HopRingGuide[],
+): SpatialLayout {
+  const sortedNodes = [...graph.nodes].sort((a, b) => a.id.localeCompare(b.id));
+  const childrenByParent = new Map<string, number>();
+  for (const n of sortedNodes) {
+    if (n.parentId) {
+      childrenByParent.set(n.parentId, (childrenByParent.get(n.parentId) ?? 0) + 1);
+    }
+  }
+
+  let unconnectedBand: UnconnectedBand | undefined;
+  if (unconnectedNodes.length > 0) {
+    const sortedUnconnected = [...unconnectedNodes].sort(
+      (a, b) =>
+        levelToNumber(a.abstractionLevel) - levelToNumber(b.abstractionLevel) ||
+        a.id.localeCompare(b.id),
+    );
+    const cols = Math.min(10, Math.max(4, Math.ceil(Math.sqrt(sortedUnconnected.length * 2))));
+    const cellX = 110;
+    const cellY = 64;
+    const rows = Math.ceil(sortedUnconnected.length / cols);
+    const bandWidth = Math.max(360, (Math.min(cols, sortedUnconnected.length) - 1) * cellX + 120);
+    const bandHeight = rows * cellY + 56;
+    const bandTop = Math.round(mainMaxY + 110);
+    const startX = -((Math.min(cols, sortedUnconnected.length) - 1) * cellX) / 2;
+
+    const bandIds = new Set<string>();
+    sortedUnconnected.forEach((node, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      positions.set(node.id, {
+        x: Math.round((startX + col * cellX) * 100) / 100,
+        y: Math.round((bandTop + 42 + row * cellY) * 100) / 100,
+      });
+      bandIds.add(node.id);
+    });
+
+    unconnectedBand = {
+      x: Math.round(-bandWidth / 2),
+      y: bandTop,
+      width: Math.round(bandWidth),
+      height: Math.round(bandHeight),
+      count: sortedUnconnected.length,
+      nodeIds: bandIds,
+    };
+  }
+
+  const spatialNodes: SpatialNodeLayout[] = sortedNodes.map((node) => {
+    const pos = positions.get(node.id) ?? { x: 0, y: 0 };
+    const levelNum = levelToNumber(node.abstractionLevel);
+    const inBand = unconnectedBand?.nodeIds.has(node.id) ?? false;
+    const radius = inBand ? 9 : levelNum === 1 ? 22 : levelNum === 2 ? 18 : levelNum === 3 ? 15 : 13;
+    return {
+      node,
+      x: pos.x,
+      y: pos.y,
+      radius,
+      levelNum,
+      childCount: childrenByParent.get(node.id) ?? 0,
+    };
+  });
+
+  const nodeById = new Map(spatialNodes.map((n) => [n.node.id, n]));
+
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const sn of spatialNodes) {
+    const pad = 60;
+    if (sn.x - pad < minX) minX = sn.x - pad;
+    if (sn.y - pad < minY) minY = sn.y - pad;
+    if (sn.x + pad > maxX) maxX = sn.x + pad;
+    if (sn.y + pad > maxY) maxY = sn.y + pad;
+  }
+  if (!Number.isFinite(minX)) {
+    minX = -300;
+    minY = -200;
+    maxX = 300;
+    maxY = 200;
+  }
+
+  return {
+    mode,
+    nodes: spatialNodes,
+    nodeById,
+    positions,
+    tethers: [],
+    bounds: {
+      minX,
+      minY,
+      maxX,
+      maxY,
+      width: Math.max(400, maxX - minX),
+      height: Math.max(300, maxY - minY),
+    },
+    unconnectedBand,
+    hopRings,
+  };
+}
+
+export function computePerspectiveLayout(
+  graph: StrataGraph,
+  options: PerspectiveLayoutOptions,
+): SpatialLayout {
+  if (options.lens === 'architecture') {
+    return computeSpatialLayout(graph, options.mode);
+  }
+
+  const positions = new Map<string, Point>();
+  const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
+
+  if (options.lens === 'execution_flow') {
+    const sub = getExecutionFlowSubgraph(graph, options.flowAnchorId);
+    const activeIds = new Set(sub.nodes.map((n) => n.id));
+    const depthById = new Map<string, number>();
+
+    if (sub.activeAnchorId && activeIds.has(sub.activeAnchorId)) {
+      const outgoing = new Map<string, string[]>();
+      for (const e of sub.edges) {
+        const list = outgoing.get(e.source) ?? [];
+        list.push(e.target);
+        outgoing.set(e.source, list);
+      }
+      depthById.set(sub.activeAnchorId, 0);
+      const queue: string[] = [sub.activeAnchorId];
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        const d = depthById.get(cur) ?? 0;
+        for (const nxt of outgoing.get(cur) ?? []) {
+          if (!depthById.has(nxt)) {
+            depthById.set(nxt, d + 1);
+            queue.push(nxt);
+          }
+        }
+      }
+    }
+
+    const columns = new Map<number, GraphNode[]>();
+    for (const node of sub.nodes) {
+      const col = depthById.get(node.id) ?? 0;
+      const list = columns.get(col) ?? [];
+      list.push(node);
+      columns.set(col, list);
+    }
+
+    const colKeys = Array.from(columns.keys()).sort((a, b) => a - b);
+    const colSpacing = 220;
+    const rowSpacing = 84;
+    const totalWidth = Math.max(0, (colKeys.length - 1) * colSpacing);
+    let mainMaxY = 80;
+
+    colKeys.forEach((colKey, colIdx) => {
+      const colNodes = columns.get(colKey)!.sort((a, b) => a.id.localeCompare(b.id));
+      const x = -totalWidth / 2 + colIdx * colSpacing;
+      const startY = -((colNodes.length - 1) * rowSpacing) / 2;
+      colNodes.forEach((node, rowIdx) => {
+        const y = startY + rowIdx * rowSpacing;
+        positions.set(node.id, { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 });
+        if (y > mainMaxY) mainMaxY = y;
+      });
+    });
+
+    const unconnected = graph.nodes.filter((n) => !activeIds.has(n.id));
+    return finalizePerspectiveLayout(graph, options.mode, positions, unconnected, mainMaxY);
+  }
+
+  if (options.lens === 'data_lifecycle') {
+    const sub = getDataLifecycleSubgraph(graph, options.entityFilterId);
+    const activeIds = new Set(sub.nodes.map((n) => n.id));
+    const entities: GraphNode[] = [];
+    const writerIds = new Set<string>();
+    const readerIds = new Set<string>();
+
+    for (const edge of sub.edges) {
+      if (edge.kind === 'WRITES_ENTITY' || edge.kind === 'MUTATES_STATE') {
+        writerIds.add(edge.source);
+      } else if (edge.kind === 'READS_ENTITY') {
+        readerIds.add(edge.source);
+      }
+    }
+
+    const readers: GraphNode[] = [];
+    const writers: GraphNode[] = [];
+
+    for (const node of sub.nodes) {
+      if (node.kind === 'db_entity' || node.kind === 'datastore') {
+        entities.push(node);
+      } else if (writerIds.has(node.id)) {
+        writers.push(node);
+      } else if (readerIds.has(node.id)) {
+        readers.push(node);
+      } else {
+        readers.push(node);
+      }
+    }
+
+    entities.sort((a, b) => a.id.localeCompare(b.id));
+    readers.sort((a, b) => a.id.localeCompare(b.id));
+    writers.sort((a, b) => a.id.localeCompare(b.id));
+
+    const rowSpacing = 82;
+    let mainMaxY = 80;
+
+    const placeColumn = (colNodes: GraphNode[], x: number) => {
+      const startY = -((colNodes.length - 1) * rowSpacing) / 2;
+      colNodes.forEach((node, idx) => {
+        const y = startY + idx * rowSpacing;
+        positions.set(node.id, { x, y: Math.round(y * 100) / 100 });
+        if (y > mainMaxY) mainMaxY = y;
+      });
+    };
+
+    placeColumn(readers, -280);
+    placeColumn(entities, 0);
+    placeColumn(writers, 280);
+
+    const unconnected = graph.nodes.filter((n) => !activeIds.has(n.id));
+    return finalizePerspectiveLayout(graph, options.mode, positions, unconnected, mainMaxY);
+  }
+
+  // Contracts & Blast Radius
+  const selectedNode =
+    options.selectedNodeId && nodeById.has(options.selectedNodeId)
+      ? nodeById.get(options.selectedNodeId)!
+      : null;
+
+  if (selectedNode) {
+    const blast = computeBlastRadius(graph, selectedNode.id, options.hopDepth);
+    const activeIds = blast ? blast.allImpactedIds : new Set([selectedNode.id]);
+    positions.set(selectedNode.id, { x: 0, y: 0 });
+
+    // Compute exact shortest hop distances for upstream & downstream
+    const depEdges = graph.edges.filter(
+      (e) => e.kind !== 'CONTAINS' && e.kind !== 'TESTS' && nodeById.has(e.source) && nodeById.has(e.target),
+    );
+    const outgoing = new Map<string, string[]>();
+    const incoming = new Map<string, string[]>();
+    for (const e of depEdges) {
+      const o = outgoing.get(e.source) ?? [];
+      o.push(e.target);
+      outgoing.set(e.source, o);
+      const i = incoming.get(e.target) ?? [];
+      i.push(e.source);
+      incoming.set(e.target, i);
+    }
+
+    const bfsDist = (adj: Map<string, string[]>): Map<string, number> => {
+      const dist = new Map<string, number>([[selectedNode.id, 0]]);
+      const q: string[] = [selectedNode.id];
+      while (q.length > 0) {
+        const cur = q.shift()!;
+        const d = dist.get(cur)!;
+        for (const nxt of adj.get(cur) ?? []) {
+          if (!dist.has(nxt)) {
+            dist.set(nxt, d + 1);
+            q.push(nxt);
+          }
+        }
+      }
+      return dist;
+    };
+
+    const upDist = bfsDist(incoming);
+    const downDist = bfsDist(outgoing);
+
+    const upByHop = new Map<number, GraphNode[]>();
+    const downByHop = new Map<number, GraphNode[]>();
+    let maxHop = 1;
+
+    if (blast) {
+      for (const id of blast.upstreamIds) {
+        const node = nodeById.get(id);
+        if (!node) continue;
+        const hop = upDist.get(id) ?? 1;
+        if (hop > maxHop) maxHop = hop;
+        const list = upByHop.get(hop) ?? [];
+        list.push(node);
+        upByHop.set(hop, list);
+      }
+      for (const id of blast.downstreamIds) {
+        if (blast.upstreamIds.has(id)) continue;
+        const node = nodeById.get(id);
+        if (!node) continue;
+        const hop = downDist.get(id) ?? 1;
+        if (hop > maxHop) maxHop = hop;
+        const list = downByHop.get(hop) ?? [];
+        list.push(node);
+        downByHop.set(hop, list);
+      }
+    }
+
+    const ringStep = 175;
+    const hopRings: HopRingGuide[] = [];
+    for (let h = 1; h <= maxHop; h++) {
+      const r = h * ringStep;
+      hopRings.push({ hop: h, radius: r });
+
+      const ups = (upByHop.get(h) ?? []).sort((a, b) => a.id.localeCompare(b.id));
+      ups.forEach((node, idx) => {
+        const angle = Math.PI * 0.65 + ((idx + 0.5) / ups.length) * Math.PI * 0.7;
+        positions.set(node.id, {
+          x: Math.round(Math.cos(angle) * r * 100) / 100,
+          y: Math.round(Math.sin(angle) * r * 100) / 100,
+        });
+      });
+
+      const downs = (downByHop.get(h) ?? []).sort((a, b) => a.id.localeCompare(b.id));
+      downs.forEach((node, idx) => {
+        const angle = -Math.PI * 0.35 + ((idx + 0.5) / downs.length) * Math.PI * 0.7;
+        positions.set(node.id, {
+          x: Math.round(Math.cos(angle) * r * 100) / 100,
+          y: Math.round(Math.sin(angle) * r * 100) / 100,
+        });
+      });
+    }
+
+    const mainMaxY = maxHop * ringStep + 40;
+    const unconnected = graph.nodes.filter((n) => !activeIds.has(n.id));
+    return finalizePerspectiveLayout(graph, options.mode, positions, unconnected, mainMaxY, hopRings);
+  }
+
+  // Default Contracts & Blast Radius (no node selected): seam-centered layout
+  const contractEdges = graph.edges.filter((e) => CONTRACT_EDGE_KINDS.has(e.kind));
+  const consumers = new Set<string>();
+  const implementers = new Set<string>();
+  for (const e of contractEdges) {
+    if (e.kind === 'CONSUMES_CONTRACT') consumers.add(e.source);
+    if (e.kind === 'IMPLEMENTS_CONTRACT') implementers.add(e.source);
+  }
+
+  const seams: GraphNode[] = [];
+  const leftNodes: GraphNode[] = [];
+  const rightNodes: GraphNode[] = [];
+  const activeIds = new Set<string>();
+
+  for (const node of graph.nodes) {
+    if (isBoundarySeamNode(node)) {
+      seams.push(node);
+      activeIds.add(node.id);
+    } else if (consumers.has(node.id)) {
+      leftNodes.push(node);
+      activeIds.add(node.id);
+    } else if (implementers.has(node.id)) {
+      rightNodes.push(node);
+      activeIds.add(node.id);
+    }
+  }
+
+  seams.sort((a, b) => a.id.localeCompare(b.id));
+  leftNodes.sort((a, b) => a.id.localeCompare(b.id));
+  rightNodes.sort((a, b) => a.id.localeCompare(b.id));
+
+  const rowSpacing = 80;
+  let mainMaxY = 80;
+  const placeColumn = (colNodes: GraphNode[], x: number) => {
+    const startY = -((colNodes.length - 1) * rowSpacing) / 2;
+    colNodes.forEach((node, idx) => {
+      const y = startY + idx * rowSpacing;
+      positions.set(node.id, { x, y: Math.round(y * 100) / 100 });
+      if (y > mainMaxY) mainMaxY = y;
+    });
+  };
+
+  placeColumn(leftNodes, -280);
+  placeColumn(seams, 0);
+  placeColumn(rightNodes, 280);
+
+  const unconnected = graph.nodes.filter((n) => !activeIds.has(n.id));
+  return finalizePerspectiveLayout(graph, options.mode, positions, unconnected, mainMaxY);
 }

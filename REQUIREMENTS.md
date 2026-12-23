@@ -211,5 +211,5 @@ v3 replaces v2's static in-place perspective positioning and manual node draggin
 
 ### v3 Delivery Slices
 
-- [ ] **Slice 9 — Remove Dragging & Strict Edge Ownership:** Strip free-form node dragging and Reset Layout; hide all non-active perspective edges; scope the Territories/Constellation toggle to Architecture.
-- [ ] **Slice 10 — Perspective-Driven Layouts, Unconnected Band & Transitions:** Implement deterministic per-perspective layouts (Execution Flow L→R, Data Lifecycle entity-centered, Contracts/Blast Radius seam & hop-ring), the dimmed Unconnected band, and smooth animated node transitions between perspectives.
+- [x] **Slice 9 — Remove Dragging & Strict Edge Ownership:** Strip free-form node dragging and Reset Layout; hide all non-active perspective edges; scope the Territories/Constellation toggle to Architecture.
+- [x] **Slice 10 — Perspective-Driven Layouts, Unconnected Band & Transitions:** Implement deterministic per-perspective layouts (Execution Flow L→R, Data Lifecycle entity-centered, Contracts/Blast Radius seam & hop-ring), the dimmed Unconnected band, and smooth animated node transitions between perspectives.

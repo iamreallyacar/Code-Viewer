@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getRuleDensityTier, getVerificationSummary, isNoiseNode } from '../lenses';
+import { getRuleDensityTier, getVerificationSummary, isNoiseNode, type LensId } from '../lenses';
 import {
   computeCurvedEdgePath,
   computeTerritoryHulls,
@@ -15,6 +15,7 @@ import type { StrataGraph } from '../types';
 interface SpatialCanvasProps {
   graph: StrataGraph;
   layout: SpatialLayout;
+  activeLens: LensId;
   mode: SpatialMode;
   lighting: LightingState;
   selectedNodeId: string | null;
@@ -24,7 +25,6 @@ interface SpatialCanvasProps {
   suppressNoise: boolean;
   overlayActive: boolean;
   focusTargetId: string | null;
-  resetCounter: number;
 }
 
 function edgeStrokeColor(kind: string): string {
@@ -39,6 +39,11 @@ function edgeStrokeColor(kind: string): string {
       return '#fb7185';
     case 'CALLS_HTTP':
       return '#22d3ee';
+    case 'IMPLEMENTS_CONTRACT':
+    case 'CONSUMES_CONTRACT':
+      return '#f472b6';
+    case 'TESTS':
+      return '#34d399';
     default:
       return '#64748b';
   }
@@ -90,9 +95,12 @@ function nodeStrokeColor(kind: string): string {
   }
 }
 
+const TRANSITION_MS = 320;
+
 export function SpatialCanvas({
   graph,
   layout,
+  activeLens,
   mode,
   lighting,
   selectedNodeId,
@@ -102,62 +110,97 @@ export function SpatialCanvas({
   suppressNoise,
   overlayActive,
   focusTargetId,
-  resetCounter,
 }: SpatialCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
-  const [dragOffsets, setDragOffsets] = useState<Map<string, Point>>(() => new Map());
-  const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
   const [isPanning, setIsPanning] = useState<boolean>(false);
-  const dragStartRef = useRef<{ pointerX: number; pointerY: number; origX: number; origY: number } | null>(null);
-  const didDragRef = useRef<boolean>(false);
+  const panStartRef = useRef<{ pointerX: number; pointerY: number; origX: number; origY: number } | null>(null);
+  const didPanRef = useRef<boolean>(false);
 
-  // Reset drag offsets and re-center camera when Reset Layout or mode changes
+  // Smooth animated node transitions between perspectives/layouts
+  const [animatedPositions, setAnimatedPositions] = useState<Map<string, Point>>(
+    () => new Map(layout.positions),
+  );
+  const currentPosRef = useRef<Map<string, Point>>(new Map(layout.positions));
+
   useEffect(() => {
-    setDragOffsets(new Map());
+    const startMap = new Map(currentPosRef.current);
+    const targetMap = layout.positions;
+
+    if (startMap.size === 0) {
+      const next = new Map(targetMap);
+      currentPosRef.current = next;
+      setAnimatedPositions(next);
+      return;
+    }
+
+    let rafId = 0;
+    const startTime = performance.now();
+
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / TRANSITION_MS);
+      const ease = 1 - Math.pow(1 - t, 3); // cubic ease-out
+
+      const next = new Map<string, Point>();
+      for (const [id, target] of targetMap.entries()) {
+        const from = startMap.get(id) ?? target;
+        next.set(id, {
+          x: from.x + (target.x - from.x) * ease,
+          y: from.y + (target.y - from.y) * ease,
+        });
+      }
+      currentPosRef.current = next;
+      setAnimatedPositions(next);
+
+      if (t < 1) {
+        rafId = requestAnimationFrame(step);
+      }
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, [layout.positions]);
+
+  // Re-center camera when perspective or mode changes
+  useEffect(() => {
     const cx = (layout.bounds.minX + layout.bounds.maxX) / 2;
     const cy = (layout.bounds.minY + layout.bounds.maxY) / 2;
     setPan({ x: -cx, y: -cy });
-  }, [resetCounter, mode, layout.bounds.minX, layout.bounds.maxX, layout.bounds.minY, layout.bounds.maxY]);
+  }, [activeLens, mode, layout.bounds.minX, layout.bounds.maxX, layout.bounds.minY, layout.bounds.maxY]);
 
   // Smoothly center on quick-jump target
   useEffect(() => {
     if (!focusTargetId) return;
-    const base = layout.positions.get(focusTargetId);
-    if (!base) return;
-    const off = dragOffsets.get(focusTargetId) ?? { x: 0, y: 0 };
-    setPan({ x: -(base.x + off.x), y: -(base.y + off.y) });
-  }, [focusTargetId, layout.positions, dragOffsets]);
-
-  const livePositions = useMemo(() => {
-    const map = new Map<string, Point>();
-    for (const [id, pt] of layout.positions.entries()) {
-      const off = dragOffsets.get(id);
-      map.set(id, off ? { x: pt.x + off.x, y: pt.y + off.y } : pt);
-    }
-    return map;
-  }, [layout.positions, dragOffsets]);
+    const target = layout.positions.get(focusTargetId);
+    if (!target) return;
+    setPan({ x: -target.x, y: -target.y });
+  }, [focusTargetId, layout.positions]);
 
   const hiddenNodeIds = useMemo(() => {
     if (!suppressNoise) return new Set<string>();
     return new Set(graph.nodes.filter((n) => isNoiseNode(n)).map((n) => n.id));
   }, [graph.nodes, suppressNoise]);
 
-  const hulls = useMemo(() => {
-    if (mode !== 'territories') return [];
-    return computeTerritoryHulls(graph, livePositions);
-  }, [mode, graph, livePositions]);
+  const showTerritories = activeLens === 'architecture' && mode === 'territories';
+  const showConstellation = activeLens === 'architecture' && mode === 'constellation';
 
+  const hulls = useMemo(() => {
+    if (!showTerritories) return [];
+    return computeTerritoryHulls(graph, animatedPositions);
+  }, [showTerritories, graph, animatedPositions]);
+
+  // Strict per-perspective edge visibility: only render edges present in lighting.edges
   const visibleEdges = useMemo(() => {
     return graph.edges.filter(
       (e) =>
-        e.kind !== 'CONTAINS' &&
+        lighting.edges.has(e.id) &&
         !hiddenNodeIds.has(e.source) &&
         !hiddenNodeIds.has(e.target) &&
-        livePositions.has(e.source) &&
-        livePositions.has(e.target),
+        animatedPositions.has(e.source) &&
+        animatedPositions.has(e.target),
     );
-  }, [graph.edges, hiddenNodeIds, livePositions]);
+  }, [graph.edges, lighting.edges, hiddenNodeIds, animatedPositions]);
 
   const handleWheel = useCallback(
     (e: React.WheelEvent<SVGSVGElement>) => {
@@ -173,8 +216,8 @@ export function SpatialCanvas({
     (e: React.PointerEvent<SVGSVGElement>) => {
       if (e.button !== 0) return;
       setIsPanning(true);
-      didDragRef.current = false;
-      dragStartRef.current = {
+      didPanRef.current = false;
+      panStartRef.current = {
         pointerX: e.clientX,
         pointerY: e.clientY,
         origX: pan.x,
@@ -185,60 +228,28 @@ export function SpatialCanvas({
     [pan.x, pan.y],
   );
 
-  const handleNodePointerDown = useCallback(
-    (e: React.PointerEvent<SVGGElement>, nodeId: string) => {
-      e.stopPropagation();
-      if (e.button !== 0) return;
-      const existing = dragOffsets.get(nodeId) ?? { x: 0, y: 0 };
-      setDraggingNodeId(nodeId);
-      didDragRef.current = false;
-      dragStartRef.current = {
-        pointerX: e.clientX,
-        pointerY: e.clientY,
-        origX: existing.x,
-        origY: existing.y,
-      };
-      (e.currentTarget as Element).setPointerCapture(e.pointerId);
-    },
-    [dragOffsets],
-  );
-
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
-      if (!dragStartRef.current) return;
-      const dxScreen = e.clientX - dragStartRef.current.pointerX;
-      const dyScreen = e.clientY - dragStartRef.current.pointerY;
+      if (!panStartRef.current || !isPanning) return;
+      const dxScreen = e.clientX - panStartRef.current.pointerX;
+      const dyScreen = e.clientY - panStartRef.current.pointerY;
       if (Math.hypot(dxScreen, dyScreen) > 3) {
-        didDragRef.current = true;
+        didPanRef.current = true;
       }
-
-      if (draggingNodeId) {
-        const dxWorld = dxScreen / zoom;
-        const dyWorld = dyScreen / zoom;
-        const nextX = dragStartRef.current.origX + dxWorld;
-        const nextY = dragStartRef.current.origY + dyWorld;
-        setDragOffsets((prev) => {
-          const next = new Map(prev);
-          next.set(draggingNodeId, { x: nextX, y: nextY });
-          return next;
-        });
-      } else if (isPanning) {
-        setPan({
-          x: dragStartRef.current.origX + dxScreen / zoom,
-          y: dragStartRef.current.origY + dyScreen / zoom,
-        });
-      }
+      setPan({
+        x: panStartRef.current.origX + dxScreen / zoom,
+        y: panStartRef.current.origY + dyScreen / zoom,
+      });
     },
-    [draggingNodeId, isPanning, zoom],
+    [isPanning, zoom],
   );
 
   const handlePointerUp = useCallback(() => {
-    if (isPanning && !didDragRef.current) {
+    if (isPanning && !didPanRef.current) {
       onSelectNode(null);
     }
-    setDraggingNodeId(null);
     setIsPanning(false);
-    dragStartRef.current = null;
+    panStartRef.current = null;
   }, [isPanning, onSelectNode]);
 
   const containerIdsWithHull = useMemo(() => new Set(hulls.map((h) => h.nodeId)), [hulls]);
@@ -247,7 +258,7 @@ export function SpatialCanvas({
     <div className="spatial-wrapper">
       <svg
         ref={svgRef}
-        className={`spatial-svg ${isPanning ? 'panning' : ''} ${draggingNodeId ? 'dragging' : ''}`}
+        className={`spatial-svg ${isPanning ? 'panning' : ''}`}
         viewBox="-600 -420 1200 840"
         onWheel={handleWheel}
         onPointerDown={handleBackgroundPointerDown}
@@ -269,8 +280,8 @@ export function SpatialCanvas({
         </defs>
 
         <g transform={`scale(${zoom}) translate(${pan.x}, ${pan.y})`}>
-          {/* Territories Mode: Nested Organic Hulls (L1 -> L2 -> L3) */}
-          {mode === 'territories' &&
+          {/* Territories Mode (Architecture only): Nested Organic Hulls (L1 -> L2 -> L3) */}
+          {showTerritories &&
             hulls.map((hull) => {
               const nodeLight = lighting.nodes.get(hull.nodeId);
               const isSelected = hull.nodeId === selectedNodeId;
@@ -284,6 +295,7 @@ export function SpatialCanvas({
                 <g
                   key={`hull:${hull.nodeId}`}
                   className={`territory-hull level-${hull.levelNum} ${isSelected ? 'selected' : ''}`}
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
                     onSelectNode(hull.nodeId);
@@ -310,14 +322,14 @@ export function SpatialCanvas({
               );
             })}
 
-          {/* Constellation Mode: Containment Tethers (Parent -> Child) */}
-          {mode === 'constellation' &&
+          {/* Constellation Mode (Architecture only): Containment Tethers (Parent -> Child) */}
+          {showConstellation &&
             layout.tethers.map((tether) => {
               if (hiddenNodeIds.has(tether.parentId) || hiddenNodeIds.has(tether.childId)) {
                 return null;
               }
-              const p1 = livePositions.get(tether.parentId);
-              const p2 = livePositions.get(tether.childId);
+              const p1 = animatedPositions.get(tether.parentId);
+              const p2 = animatedPositions.get(tether.childId);
               if (!p1 || !p2) return null;
               const childLight = lighting.nodes.get(tether.childId);
               const op = Math.max(0.06, (childLight?.opacity ?? 0.3) * 0.35);
@@ -337,10 +349,42 @@ export function SpatialCanvas({
               );
             })}
 
+          {/* Concentric Hop Ring Guides (Contracts & Blast Radius focused) */}
+          {layout.hopRings &&
+            layout.hopRings.map((ring) => (
+              <g key={`ring:${ring.hop}`} className="hop-ring-guide">
+                <circle cx={0} cy={0} r={ring.radius} className="hop-ring-circle" />
+                <text x={0} y={-ring.radius - 6} textAnchor="middle" className="hop-ring-label">
+                  {ring.hop}-hop
+                </text>
+              </g>
+            ))}
+
+          {/* Dimmed Unconnected Band (Non-Architecture perspectives) */}
+          {layout.unconnectedBand && (
+            <g className="unconnected-band">
+              <rect
+                x={layout.unconnectedBand.x}
+                y={layout.unconnectedBand.y}
+                width={layout.unconnectedBand.width}
+                height={layout.unconnectedBand.height}
+                rx={12}
+                className="unconnected-band-rect"
+              />
+              <text
+                x={layout.unconnectedBand.x + 14}
+                y={layout.unconnectedBand.y + 18}
+                className="unconnected-band-label"
+              >
+                Unconnected ({layout.unconnectedBand.count})
+              </text>
+            </g>
+          )}
+
           {/* Weighted Curved Dependency Edges */}
           {visibleEdges.map((edge) => {
-            const p1 = livePositions.get(edge.source)!;
-            const p2 = livePositions.get(edge.target)!;
+            const p1 = animatedPositions.get(edge.source)!;
+            const p2 = animatedPositions.get(edge.target)!;
             const { path, midX, midY } = computeCurvedEdgePath(p1, p2, edge.id);
             const edgeLight = lighting.edges.get(edge.id) ?? {
               opacity: 0.35,
@@ -361,6 +405,7 @@ export function SpatialCanvas({
                   fill="none"
                   stroke={stroke}
                   strokeWidth={edgeLight.highlighted ? strokeWidth + 0.6 : strokeWidth}
+                  strokeDasharray={edge.kind === 'TESTS' ? '4 4' : undefined}
                   markerEnd="url(#spatial-arrow)"
                 />
                 {edgeLight.highlighted && (edge.label || (edge.aggregatedCount ?? 0) > 1) && (
@@ -377,8 +422,8 @@ export function SpatialCanvas({
             if (hiddenNodeIds.has(sn.node.id)) return null;
             // In Territories mode, container nodes with hulls are represented by their hull;
             // still render a small draggable anchor dot for them so they remain directly interactive.
-            const isHullContainer = mode === 'territories' && containerIdsWithHull.has(sn.node.id);
-            const pos = livePositions.get(sn.node.id) ?? { x: sn.x, y: sn.y };
+            const isHullContainer = showTerritories && containerIdsWithHull.has(sn.node.id);
+            const pos = animatedPositions.get(sn.node.id) ?? { x: sn.x, y: sn.y };
             const nodeLight = lighting.nodes.get(sn.node.id) ?? {
               opacity: depthOfFieldNodeOpacity(sn.levelNum, lighting.focalLevel),
               highlighted: false,
@@ -423,12 +468,10 @@ export function SpatialCanvas({
                 transform={`translate(${pos.x}, ${pos.y})`}
                 className={`spatial-node level-${sn.levelNum} ${isSelected ? 'selected' : ''} ${nodeLight.highlighted ? 'highlighted' : ''}`}
                 opacity={nodeLight.opacity}
-                onPointerDown={(e) => handleNodePointerDown(e, sn.node.id)}
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (!didDragRef.current) {
-                    onSelectNode(sn.node.id);
-                  }
+                  onSelectNode(sn.node.id);
                 }}
               >
                 {(isSelected || nodeLight.role === 'anchor') && (
