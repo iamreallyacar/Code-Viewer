@@ -59,7 +59,7 @@ function routeToCapabilityKey(routePath: string): string {
     idx++;
   }
   const primary = segments[idx];
-  if (!primary || primary.startsWith('[') || primary.startsWith(':')) {
+  if (!primary || primary.startsWith('[') || primary.startsWith(':') || primary.startsWith('{')) {
     return 'home';
   }
   return slugify(primary);
@@ -75,9 +75,9 @@ export function groupCapabilities(
   const config = loadStrataConfig(repoRoot, diagnostics);
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
 
-  // Only group L4 behavioral/structural units (keep db_entity under Prisma ORM seam)
+  // Only group L4 behavioral/structural units (keep db_entity under ORM seam and seam contracts under OpenAPI seam)
   const groupableL4 = nodes.filter(
-    (n) => n.abstractionLevel === 'L4' && n.kind !== 'db_entity',
+    (n) => n.abstractionLevel === 'L4' && n.kind !== 'db_entity' && n.kind !== 'seam',
   );
   if (groupableL4.length === 0) {
     return { nodes, edges };

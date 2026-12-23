@@ -9,6 +9,7 @@ import {
   type GraphNode,
 } from '../ir.js';
 import type { PrismaEntityInfo } from './prisma.js';
+import type { FrontendHttpCall } from '../stitcher.js';
 
 export interface TypeScriptExtractionResult {
   nodes: GraphNode[];
@@ -16,6 +17,7 @@ export interface TypeScriptExtractionResult {
   diagnostics: Diagnostic[];
   clientContainerId: string | null;
   serverContainerId: string | null;
+  httpCalls: FrontendHttpCall[];
 }
 
 const SKIP_DIRS = new Set([
@@ -315,6 +317,20 @@ function analyzeFile(
         }
       }
 
+      // axios.<verb>(url, ...) or apiClient.<verb>(url, ...)
+      if (
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.arguments.length >= 1
+      ) {
+        const methodName = node.expression.name.text.toUpperCase();
+        if (HTTP_VERBS.has(methodName)) {
+          const url = extractFetchUrl(node.arguments[0]!);
+          if (url && (url.startsWith('/') || url.includes('/api/'))) {
+            fetchCalls.push({ path: url, method: methodName });
+          }
+        }
+      }
+
       // <client>.<model>.<op>(...)
       if (
         ts.isPropertyAccessExpression(node.expression) &&
@@ -441,7 +457,7 @@ export function extractTypeScript(
   const diagnostics: Diagnostic[] = [];
 
   if (files.length === 0) {
-    return { nodes: [], edges: [], diagnostics, clientContainerId: null, serverContainerId: null };
+    return { nodes: [], edges: [], diagnostics, clientContainerId: null, serverContainerId: null, httpCalls: [] };
   }
 
   const addNode = (node: GraphNode) => {
@@ -624,13 +640,20 @@ export function extractTypeScript(
   }
 
   // Second pass: resolve fetch() calls -> CALLS_HTTP and internal imports -> CALLS_INTERNAL
+  const httpCalls: FrontendHttpCall[] = [];
   for (const analysis of analyses) {
     const sourceNodeIds = fileToNodeIds.get(analysis.rel);
     if (!sourceNodeIds || sourceNodeIds.length === 0) continue;
 
     for (const srcId of sourceNodeIds) {
-      // Fetch calls
+      // Fetch / HTTP client calls
       for (const call of analysis.fetchCalls) {
+        httpCalls.push({
+          sourceNodeId: srcId,
+          method: call.method,
+          path: call.path,
+          sourceRef: { file: analysis.rel, startLine: 1, endLine: analysis.lineCount },
+        });
         const normTarget = normalizeRouteTemplate(call.path);
         const candidates = apiEndpointsByNormalizedRoute.get(normTarget);
         if (candidates && candidates.length > 0) {
@@ -719,5 +742,6 @@ export function extractTypeScript(
     diagnostics,
     clientContainerId: hasClientNodes ? clientContainerId : null,
     serverContainerId: hasServerNodes ? serverContainerId : null,
+    httpCalls,
   };
 }

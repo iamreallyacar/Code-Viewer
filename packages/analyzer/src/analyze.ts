@@ -3,6 +3,9 @@ import type { StrataGraph } from './ir.js';
 import { extractInfra } from './extractors/infra.js';
 import { extractPrisma } from './extractors/prisma.js';
 import { extractTypeScript } from './extractors/typescript.js';
+import { extractDotNet } from './extractors/dotnet.js';
+import { extractOpenApi } from './extractors/openapi.js';
+import { stitchCrossLanguageSeams } from './stitcher.js';
 import { groupCapabilities } from './grouping.js';
 import { rollupEdges } from './rollup.js';
 import { normalizeGraph } from './serializer.js';
@@ -15,12 +18,40 @@ export function analyzeRepository(repoPath: string): StrataGraph {
   const infra = extractInfra(resolvedRoot, repoName, rootId);
   const prisma = extractPrisma(resolvedRoot, rootId, infra.nodes);
   const tsResult = extractTypeScript(resolvedRoot, rootId, prisma.entitiesByClientKey);
+  const dotnet = extractDotNet(resolvedRoot, rootId, [...infra.nodes, ...prisma.nodes]);
+  const openapi = extractOpenApi(resolvedRoot, rootId);
 
-  const combinedNodes = [...infra.nodes, ...prisma.nodes, ...tsResult.nodes];
-  const combinedEdges = [...infra.edges, ...prisma.edges, ...tsResult.edges];
-  const diagnostics = [...infra.diagnostics, ...prisma.diagnostics, ...tsResult.diagnostics];
+  const combinedNodes = [
+    ...infra.nodes,
+    ...prisma.nodes,
+    ...tsResult.nodes,
+    ...dotnet.nodes,
+    ...openapi.nodes,
+  ];
+  const combinedEdges = [
+    ...infra.edges,
+    ...prisma.edges,
+    ...tsResult.edges,
+    ...dotnet.edges,
+    ...openapi.edges,
+  ];
+  const diagnostics = [
+    ...infra.diagnostics,
+    ...prisma.diagnostics,
+    ...tsResult.diagnostics,
+    ...dotnet.diagnostics,
+    ...openapi.diagnostics,
+  ];
 
-  const grouped = groupCapabilities(resolvedRoot, rootId, combinedNodes, combinedEdges, diagnostics);
+  const stitchedEdges = stitchCrossLanguageSeams(
+    combinedNodes,
+    combinedEdges,
+    openapi.operations,
+    tsResult.httpCalls,
+    diagnostics,
+  );
+
+  const grouped = groupCapabilities(resolvedRoot, rootId, combinedNodes, stitchedEdges, diagnostics);
   const rolledEdges = rollupEdges(grouped.nodes, grouped.edges);
 
   return normalizeGraph({
