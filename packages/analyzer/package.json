@@ -16,6 +16,7 @@
     "analyze": "node dist/cli.js analyze"
   },
   "dependencies": {
+    "typescript": "^5.8.3",
     "yaml": "^2.7.1"
   },
   "devDependencies": {
