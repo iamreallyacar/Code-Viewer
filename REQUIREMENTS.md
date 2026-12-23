@@ -154,3 +154,32 @@ v1 is considered complete when all of the following pass automatically or via re
 - [x] **Slice 3 — Execution Flow & Data Lifecycle Lenses:** Add the left-to-right Execution Flow lens (anchored on any selected entry point), the entity-centric Data Lifecycle lens, and the top lens switcher preserving selection where applicable.
 - [x] **Slice 4 — Contracts & Blast Radius + Search & Noise Suppression:** Add the Contracts & Blast Radius lens (1-hop / 2-hop / Full upstream & downstream highlighting + Isolate Impact mode), fuzzy search / quick jump, and utility/boilerplate noise filtering.
 - [x] **Slice 5 — Rules & Verification Overlay:** Add static branch/guard-clause complexity scoring (Rule-Density) and static test file indexing (`*.test.*`, `*.spec.*`, `*Tests.cs`, E2E) → `TESTS` edges (Verification), rendered as a toggleable heatmap overlay.
+
+---
+
+## 12. v2 Spatial Canvas & Depth-of-Field Redesign
+
+v2 completely replaces the v1 ELK box-and-drill-down canvas with a unified, multi-scale spatial map where all abstraction levels (`L1`–`L4`) coexist on a single canvas without separate layer tabs.
+
+### Core UX & Rendering Requirements
+
+1. **Unified Multi-Scale Canvas (No Layer Tabs):**
+   - All `L1`–`L4` nodes exist simultaneously on one spatial canvas (the v1 ELK drill-down canvas is removed).
+   - **Depth-of-Field Opacity:** Default view focuses on `L1` (crisp, full opacity), with `L2` vague, `L3` fainter, and `L4` barely-there ghost dots so density and topology are visible without clutter.
+   - **Edge Depth-of-Field:** Edge visibility follows the same depth-of-field—`L1`/`L2` aggregated edges are prominent at default zoom, while deeper `L3`/`L4` edges are progressively fainter until zoomed in or focused.
+   - **Focus-in-Context:** Clicking any node (at any level) or zooming smoothly shifts the focal plane to that level/node, lighting up the node and its connected path across boundaries while keeping outer layers vaguely visible in the background for spatial orientation.
+2. **Two Switchable Spatial Modes:**
+   - **Territories (Nested Hulls):** `L1` → `L2` → `L3` rendered as soft organic nested regions/hulls, with `L4` nodes positioned inside them. Dragging a node updates its parent hull dynamically.
+   - **Constellation (Hub & Orbit):** `L1`/`L2`/`L3` rendered as progressively larger hub nodes with their child nodes orbiting around them as smaller satellites connected by subtle containment tethers.
+3. **Free-Form Dragging & Weighted Curved Edges:**
+   - Deterministic seeded initial layout (settled before render so the graph never wobbles or reshuffles randomly on reload).
+   - Session-only free-form dragging of any node (or cluster), with a **Reset Layout** control.
+   - Curved edges whose stroke thickness encodes connection weight (call count / rollup weight).
+4. **Perspectives as Lighting Modes:**
+   - All 5 v1 lenses (Architecture, Execution Flow, Data Lifecycle, Contracts & Blast Radius, Rules & Verification) operate in-place on the same spatial map—controlling highlighting, dimming, and overlays without switching to a different layout.
+
+### v2 Delivery Slices
+
+- [ ] **Slice 6 — Unified Spatial Engine, Depth-of-Field & Territories Mode:** Replace the ELK drill-down viewer with a deterministic seeded spatial canvas, depth-of-field node/edge opacity (`L1` default → `L4` ghost), curved weighted edges, session-only node dragging + Reset Layout, and **Territories (Nested Hulls)** mode.
+- [ ] **Slice 7 — Constellation Mode (Hub & Orbit):** Add the **Constellation** spatial mode (progressively sized hub nodes with orbiting children and containment tethers) and a toolbar toggle to switch cleanly between Territories and Constellation.
+- [ ] **Slice 8 — Focus-in-Context & Perspectives as Lighting Modes:** Wire click/zoom focal-plane shifting (dimming unrelated nodes while keeping outer layers vaguely visible) and adapt all 5 v1 perspectives + search + Semantic Contract Card to operate as in-place lighting/filter modes on the unified spatial canvas.
