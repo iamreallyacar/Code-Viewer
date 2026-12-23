@@ -1,16 +1,27 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { LinkedTestInfo } from '../lenses';
 import type { GraphNode } from '../types';
 
 interface ContractCardProps {
   node: GraphNode | null;
   childCount: number;
+  breadcrumbs?: string[];
   linkedTests?: LinkedTestInfo[];
   onDrillDown: (nodeId: string) => void;
 }
 
-export function ContractCard({ node, childCount, linkedTests = [], onDrillDown }: ContractCardProps) {
+export function ContractCard({
+  node,
+  childCount,
+  breadcrumbs = [],
+  linkedTests = [],
+  onDrillDown,
+}: ContractCardProps) {
   const [showSourceRefs, setShowSourceRefs] = useState(false);
+
+  useEffect(() => {
+    setShowSourceRefs(false);
+  }, [node?.id]);
 
   if (!node) {
     return (
@@ -36,6 +47,11 @@ export function ContractCard({ node, childCount, linkedTests = [], onDrillDown }
           <span className="badge level">{node.abstractionLevel}</span>
           <span className="badge kind">{node.kind}</span>
         </div>
+        {breadcrumbs.length > 0 && (
+          <div className="card-breadcrumb" aria-label="Parent capability breadcrumb">
+            {breadcrumbs.join(' › ')}
+          </div>
+        )}
         <h2>{node.name}</h2>
         {childCount > 0 && (
           <button type="button" className="drill-btn" onClick={() => onDrillDown(node.id)}>
@@ -47,10 +63,78 @@ export function ContractCard({ node, childCount, linkedTests = [], onDrillDown }
       <section className="card-section">
         <h3>Public Contract</h3>
         {node.contract.summary && <p>{node.contract.summary}</p>}
+        {(node.contract.method || node.contract.path) && (
+          <div className="kv">
+            <span>Route</span>
+            <code>
+              {[node.contract.method, node.contract.path].filter(Boolean).join(' ')}
+            </code>
+          </div>
+        )}
         {node.contract.protocol && (
           <div className="kv">
             <span>Protocol</span>
             <code>{node.contract.protocol}</code>
+          </div>
+        )}
+        {node.contract.auth && node.contract.auth.length > 0 && (
+          <div className="list-block">
+            <span className="label">Auth / Middleware</span>
+            <div className="chips">
+              {node.contract.auth.map((a) => (
+                <code key={a} className="chip">
+                  {a}
+                </code>
+              ))}
+            </div>
+          </div>
+        )}
+        {node.contract.inputs && node.contract.inputs.length > 0 && (
+          <div className="list-block">
+            <span className="label">Inputs</span>
+            <div className="chips">
+              {node.contract.inputs.map((inp) => (
+                <code key={inp} className="chip">
+                  {inp}
+                </code>
+              ))}
+            </div>
+          </div>
+        )}
+        {node.contract.outputs && node.contract.outputs.length > 0 && (
+          <div className="list-block">
+            <span className="label">Outputs</span>
+            <div className="chips">
+              {node.contract.outputs.map((out) => (
+                <code key={out} className="chip">
+                  {out}
+                </code>
+              ))}
+            </div>
+          </div>
+        )}
+        {node.contract.fields && node.contract.fields.length > 0 && (
+          <div className="list-block">
+            <span className="label">Fields ({node.contract.fields.length})</span>
+            <div className="chips">
+              {node.contract.fields.map((f) => (
+                <code key={f} className="chip">
+                  {f}
+                </code>
+              ))}
+            </div>
+          </div>
+        )}
+        {node.contract.exports && node.contract.exports.length > 0 && (
+          <div className="list-block">
+            <span className="label">Exports</span>
+            <div className="chips">
+              {node.contract.exports.map((exp) => (
+                <code key={exp} className="chip">
+                  {exp}
+                </code>
+              ))}
+            </div>
           </div>
         )}
         {node.contract.envVars && node.contract.envVars.length > 0 && (

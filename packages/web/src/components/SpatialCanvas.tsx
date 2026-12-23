@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getRuleDensityTier, getVerificationSummary, isNoiseNode, type LensId } from '../lenses';
+import { computeAllVerificationSummaries, getRuleDensityTier, isNoiseNode, type LensId } from '../lenses';
 import {
   computeCurvedEdgePath,
+  computeFitZoom,
   computeTerritoryHulls,
   depthOfFieldNodeOpacity,
   getEdgeStrokeWidth,
@@ -24,7 +25,7 @@ interface SpatialCanvasProps {
   onSelectNode: (nodeId: string | null) => void;
   suppressNoise: boolean;
   overlayActive: boolean;
-  focusTargetId: string | null;
+  focusRequest: { nodeId: string; seq: number } | null;
 }
 
 function edgeStrokeColor(kind: string): string {
@@ -109,7 +110,7 @@ export function SpatialCanvas({
   onSelectNode,
   suppressNoise,
   overlayActive,
-  focusTargetId,
+  focusRequest,
 }: SpatialCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
@@ -133,6 +134,19 @@ export function SpatialCanvas({
       setAnimatedPositions(next);
       return;
     }
+
+    // Skip animation if all target positions already match current positions
+    let changed = startMap.size !== targetMap.size;
+    if (!changed) {
+      for (const [id, target] of targetMap.entries()) {
+        const from = startMap.get(id);
+        if (!from || Math.abs(from.x - target.x) > 0.01 || Math.abs(from.y - target.y) > 0.01) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) return;
 
     let rafId = 0;
     const startTime = performance.now();
@@ -169,13 +183,18 @@ export function SpatialCanvas({
     setPan({ x: -cx, y: -cy });
   }, [activeLens, mode, layout.bounds.minX, layout.bounds.maxX, layout.bounds.minY, layout.bounds.maxY]);
 
-  // Smoothly center on quick-jump target
+  // Smoothly center on quick-jump / Center on node target
   useEffect(() => {
-    if (!focusTargetId) return;
-    const target = layout.positions.get(focusTargetId);
+    if (!focusRequest) return;
+    const target = layout.positions.get(focusRequest.nodeId);
     if (!target) return;
     setPan({ x: -target.x, y: -target.y });
-  }, [focusTargetId, layout.positions]);
+  }, [focusRequest, layout.positions]);
+
+  const verificationById = useMemo(() => {
+    if (!overlayActive) return null;
+    return computeAllVerificationSummaries(graph);
+  }, [graph, overlayActive]);
 
   const hiddenNodeIds = useMemo(() => {
     if (!suppressNoise) return new Set<string>();
@@ -206,7 +225,7 @@ export function SpatialCanvas({
     (e: React.WheelEvent<SVGSVGElement>) => {
       e.preventDefault();
       const factor = e.deltaY < 0 ? 1.12 : 0.89;
-      const next = Math.min(3.5, Math.max(0.35, Math.round(zoom * factor * 100) / 100));
+      const next = Math.min(3.5, Math.max(0.15, Math.round(zoom * factor * 100) / 100));
       onZoomChange(next);
     },
     [zoom, onZoomChange],
@@ -432,7 +451,7 @@ export function SpatialCanvas({
             };
             const isSelected = sn.node.id === selectedNodeId;
             const ruleTier = overlayActive ? getRuleDensityTier(sn.node.metrics.branchDensity) : null;
-            const verification = overlayActive ? getVerificationSummary(graph, sn.node.id) : null;
+            const verification = overlayActive ? (verificationById?.get(sn.node.id) ?? null) : null;
 
             const r = isHullContainer ? 5 : sn.radius;
             const stroke =
@@ -518,7 +537,7 @@ export function SpatialCanvas({
         <button
           type="button"
           className="hud-btn"
-          onClick={() => onZoomChange(Math.max(0.35, Math.round(zoom * 0.8 * 100) / 100))}
+          onClick={() => onZoomChange(Math.max(0.15, Math.round(zoom * 0.8 * 100) / 100))}
           title="Zoom out"
         >
           −
@@ -527,7 +546,7 @@ export function SpatialCanvas({
           type="button"
           className="hud-btn"
           onClick={() => {
-            onZoomChange(0.75);
+            onZoomChange(computeFitZoom(layout.bounds));
             onSelectNode(null);
             const cx = (layout.bounds.minX + layout.bounds.maxX) / 2;
             const cy = (layout.bounds.minY + layout.bounds.maxY) / 2;

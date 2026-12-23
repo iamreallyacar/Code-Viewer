@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import type { StrataGraph } from './ir.js';
 import { extractInfra } from './extractors/infra.js';
@@ -13,6 +14,15 @@ import { normalizeGraph } from './serializer.js';
 
 export function analyzeRepository(repoPath: string): StrataGraph {
   const resolvedRoot = path.resolve(repoPath);
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(resolvedRoot);
+  } catch {
+    throw new Error(`Repository path does not exist: ${repoPath}`);
+  }
+  if (!stat.isDirectory()) {
+    throw new Error(`Repository path is not a directory: ${repoPath}`);
+  }
   const repoName = path.basename(resolvedRoot);
   const rootId = 'l1:system:root';
 

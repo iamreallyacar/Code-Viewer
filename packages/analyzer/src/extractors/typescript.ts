@@ -30,7 +30,13 @@ const SKIP_DIRS = new Set([
   '.turbo',
   '.vercel',
   'out',
+  'public',
+  'static',
+  'vendor',
+  'wwwroot',
 ]);
+
+const MAX_TS_FILE_BYTES = 512 * 1024;
 
 const HTTP_VERBS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
 
@@ -73,6 +79,16 @@ function slugify(value: string): string {
     .replace(/^-+|-+$/g, '') || 'unnamed';
 }
 
+function slugifyUnique(value: string): string {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < value.length; i++) {
+    h ^= value.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const hash = (h >>> 0).toString(36).slice(0, 6);
+  return `${slugify(value)}-${hash}`;
+}
+
 function relPath(repoRoot: string, absPath: string): string {
   return path.relative(repoRoot, absPath).split(path.sep).join('/');
 }
@@ -106,7 +122,14 @@ function discoverSourceFiles(repoRoot: string): string[] {
           !/\.(test|spec)\.(ts|tsx|js|jsx)$/.test(name) &&
           !/\.config\.(ts|js|mjs|cjs)$/.test(name)
         ) {
-          results.push(fullPath);
+          try {
+            const st = fs.statSync(fullPath);
+            if (st.size <= MAX_TS_FILE_BYTES) {
+              results.push(fullPath);
+            }
+          } catch {
+            // ignore unreadable file
+          }
         }
       }
     }
@@ -313,6 +336,26 @@ function analyzeFile(
           if (url && (url.startsWith('/') || url.includes('/api/'))) {
             const method = extractFetchMethod(node.arguments[1]);
             fetchCalls.push({ path: url, method });
+          }
+        }
+      }
+
+      // Typed OpenAPI / wrapper client calls: requestApi<T>('PUT', { url: '/api/v1/...' })
+      if (node.arguments.length >= 2) {
+        const arg0 = node.arguments[0]!;
+        const arg1 = node.arguments[1]!;
+        if (ts.isStringLiteral(arg0) && HTTP_VERBS.has(arg0.text.toUpperCase()) && ts.isObjectLiteralExpression(arg1)) {
+          for (const prop of arg1.properties) {
+            if (
+              ts.isPropertyAssignment(prop) &&
+              ts.isIdentifier(prop.name) &&
+              prop.name.text === 'url'
+            ) {
+              const url = extractFetchUrl(prop.initializer);
+              if (url && (url.startsWith('/') || url.includes('/api/'))) {
+                fetchCalls.push({ path: url, method: arg0.text.toUpperCase() });
+              }
+            }
           }
         }
       }
@@ -600,16 +643,19 @@ export function extractTypeScript(
         analysis.externalSdks.length > 0 ||
         analysis.fetchCalls.length > 0 ||
         (analysis.exportedNames.length > 0 &&
-          /(actions|services|lib|server|validators|rules|domain|components)\//.test(analysis.rel));
+          /(actions|services|lib|server|validators|rules|domain|components|api)\//.test(analysis.rel));
 
       if (isInteresting) {
         const isValidator = /(validator|validate|rules|policy|guard)/i.test(analysis.rel);
         const baseName = path.basename(analysis.rel, path.extname(analysis.rel));
-        const isClientSide = analysis.directive === 'client' || analysis.rel.includes('components/');
+        const isClientSide =
+          analysis.directive === 'client' ||
+          analysis.rel.includes('components/') ||
+          analysis.rel.includes('frontend/');
         if (isClientSide) hasClientNodes = true;
         else hasServerNodes = true;
 
-        const nodeId = `l4:${isValidator ? 'validator' : 'service'}:${slugify(analysis.rel.replace(/\.[^.]+$/, ''))}`;
+        const nodeId = `l4:${isValidator ? 'validator' : 'service'}:${slugifyUnique(analysis.rel.replace(/\.[^.]+$/, ''))}`;
         addNode({
           id: nodeId,
           name: baseName,
@@ -657,7 +703,7 @@ export function extractTypeScript(
         const normTarget = normalizeRouteTemplate(call.path);
         const candidates = apiEndpointsByNormalizedRoute.get(normTarget);
         if (candidates && candidates.length > 0) {
-          const exact = candidates.find((c) => c.method === call.method) ?? candidates[0];
+          const exact = candidates.find((c) => c.method === call.method);
           if (exact) {
             addEdge(makeEdge(srcId, exact.id, 'CALLS_HTTP', `${call.method} ${call.path}`));
           }
@@ -696,13 +742,27 @@ export function extractTypeScript(
   }
 
   if (hasServerNodes) {
+    let isNextJs = false;
+    try {
+      const pkgPath = path.join(repoRoot, 'package.json');
+      if (fs.existsSync(pkgPath)) {
+        const pkgRaw = fs.readFileSync(pkgPath, 'utf8');
+        isNextJs = /"next"\s*:/.test(pkgRaw);
+      }
+    } catch {
+      // ignore
+    }
     addNode({
       id: serverContainerId,
-      name: 'Next.js Server / API',
+      name: isNextJs ? 'Next.js Server / API' : 'Server / API',
       abstractionLevel: 'L2',
       kind: 'container',
       parentId: systemId,
-      contract: { summary: 'Next.js API route handlers, server actions, and backend services' },
+      contract: {
+        summary: isNextJs
+          ? 'Next.js API route handlers, server actions, and backend services'
+          : 'API route handlers, server actions, and backend services',
+      },
       sideEffects: emptySideEffects(),
       metrics: emptyMetrics(),
       sourceRefs: [],

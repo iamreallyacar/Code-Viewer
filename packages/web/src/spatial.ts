@@ -105,6 +105,18 @@ export interface PerspectiveLayoutOptions {
   flowAnchorId: string | null;
   entityFilterId: string | null;
   hopDepth: HopDepth;
+  isolateImpact?: boolean;
+}
+
+export function computeFitZoom(
+  bounds: { width: number; height: number },
+  viewWidth = 1200,
+  viewHeight = 840,
+): number {
+  const padW = Math.max(1, bounds.width + 120);
+  const padH = Math.max(1, bounds.height + 120);
+  const raw = Math.min(viewWidth / padW, viewHeight / padH);
+  return Math.min(1.5, Math.max(0.15, Math.round(raw * 100) / 100));
 }
 
 const ARCHITECTURE_EDGE_KINDS = new Set([
@@ -1267,17 +1279,30 @@ export function computePerspectiveLayout(
     }
 
     const mainMaxY = maxHop * ringStep + 40;
-    const unconnected = graph.nodes.filter((n) => !activeIds.has(n.id));
-    return finalizePerspectiveLayout(graph, options.mode, positions, unconnected, mainMaxY, hopRings);
+    const unconnected = options.isolateImpact
+      ? []
+      : graph.nodes.filter((n) => !activeIds.has(n.id));
+    const layout = finalizePerspectiveLayout(graph, options.mode, positions, unconnected, mainMaxY, hopRings);
+    if (options.isolateImpact) {
+      const filteredNodes = layout.nodes.filter((n) => activeIds.has(n.node.id));
+      return {
+        ...layout,
+        nodes: filteredNodes,
+        nodeById: new Map(filteredNodes.map((n) => [n.node.id, n])),
+      };
+    }
+    return layout;
   }
 
   // Default Contracts & Blast Radius (no node selected): seam-centered layout
   const contractEdges = graph.edges.filter((e) => CONTRACT_EDGE_KINDS.has(e.kind));
   const consumers = new Set<string>();
   const implementers = new Set<string>();
+  const contractTargets = new Set<string>();
   for (const e of contractEdges) {
     if (e.kind === 'CONSUMES_CONTRACT') consumers.add(e.source);
     if (e.kind === 'IMPLEMENTS_CONTRACT') implementers.add(e.source);
+    contractTargets.add(e.target);
   }
 
   const seams: GraphNode[] = [];
@@ -1286,7 +1311,7 @@ export function computePerspectiveLayout(
   const activeIds = new Set<string>();
 
   for (const node of graph.nodes) {
-    if (isBoundarySeamNode(node)) {
+    if (isBoundarySeamNode(node) || contractTargets.has(node.id)) {
       seams.push(node);
       activeIds.add(node.id);
     } else if (consumers.has(node.id)) {

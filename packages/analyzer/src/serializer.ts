@@ -8,9 +8,13 @@ import type {
   StrataGraph,
 } from './ir.js';
 
+function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function uniqueSorted(values: string[] | undefined): string[] {
   if (!values || values.length === 0) return [];
-  return Array.from(new Set(values)).sort((a, b) => a.localeCompare(b));
+  return Array.from(new Set(values)).sort(compareCodeUnits);
 }
 
 function sortSourceRefs(refs: SourceRef[]): SourceRef[] {
@@ -28,7 +32,7 @@ function sortSourceRefs(refs: SourceRef[]): SourceRef[] {
     }
   }
   return deduped.sort((a, b) => {
-    const fileCmp = a.file.localeCompare(b.file);
+    const fileCmp = compareCodeUnits(a.file, b.file);
     if (fileCmp !== 0) return fileCmp;
     if (a.startLine !== b.startLine) return a.startLine - b.startLine;
     return a.endLine - b.endLine;
@@ -89,7 +93,7 @@ export function normalizeGraph(graph: StrataGraph): StrataGraph {
     edgeMap.set(edge.id, normalizedEdge);
   }
 
-  const edges = Array.from(edgeMap.values()).sort((a, b) => a.id.localeCompare(b.id));
+  const edges = Array.from(edgeMap.values()).sort((a, b) => compareCodeUnits(a.id, b.id));
 
   for (const edge of edges) {
     if (edge.kind === 'CONTAINS') continue;
@@ -99,12 +103,12 @@ export function normalizeGraph(graph: StrataGraph): StrataGraph {
     if (tgt) tgt.metrics.fanIn += 1;
   }
 
-  const nodes = Array.from(nodeMap.values()).sort((a, b) => a.id.localeCompare(b.id));
+  const nodes = Array.from(nodeMap.values()).sort((a, b) => compareCodeUnits(a.id, b.id));
 
   const diagnostics: Diagnostic[] = [...graph.diagnostics].sort((a, b) => {
-    const codeCmp = a.code.localeCompare(b.code);
+    const codeCmp = compareCodeUnits(a.code, b.code);
     if (codeCmp !== 0) return codeCmp;
-    return a.message.localeCompare(b.message);
+    return compareCodeUnits(a.message, b.message);
   });
 
   return {
@@ -124,7 +128,7 @@ function canonicalizeValue(value: unknown): unknown {
   if (value !== null && typeof value === 'object') {
     const record = value as Record<string, unknown>;
     const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(record).sort((a, b) => a.localeCompare(b))) {
+    for (const key of Object.keys(record).sort(compareCodeUnits)) {
       const v = record[key];
       if (v !== undefined) {
         sorted[key] = canonicalizeValue(v);

@@ -232,13 +232,15 @@ export function extractInfra(repoRoot: string, repoName: string, systemId: strin
     const raw = fs.readFileSync(envPath, 'utf8');
     const lines = raw.split('\n');
     const envKeys: string[] = [];
+    const envValues = new Map<string, string>();
 
     for (const line of lines) {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith('#')) continue;
-      const match = /^([A-Z][A-Z0-9_]*)\s*=/.exec(trimmed);
+      const match = /^([A-Z][A-Z0-9_]*)\s*=\s*(.*)$/.exec(trimmed);
       if (match?.[1]) {
         envKeys.push(match[1]);
+        envValues.set(match[1], (match[2] ?? '').trim());
       }
     }
 
@@ -282,7 +284,8 @@ export function extractInfra(repoRoot: string, repoName: string, systemId: strin
         }
 
         if (/^(DATABASE_URL|POSTGRES_|REDIS_URL|MONGO_URI)/.test(key)) {
-          const dsLabel = classifyDatastore(key) ?? 'Database';
+          const val = envValues.get(key) ?? '';
+          const dsLabel = classifyDatastore(`${key} ${val}`) ?? 'Database';
           const dsId = `l1:datastore:${slugify(dsLabel)}`;
           const alreadyHasDatastore = Array.from(nodes.values()).some(
             (n) => n.kind === 'datastore' && n.contract.protocol === dsLabel,

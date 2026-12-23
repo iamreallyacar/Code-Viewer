@@ -11,11 +11,25 @@ import {
   type LensId,
 } from './lenses';
 import {
+  computeFitZoom,
   computeLightingState,
   computePerspectiveLayout,
   type SpatialMode,
 } from './spatial';
 import type { GraphNode, StrataGraph } from './types';
+
+function isValidStrataGraph(data: unknown): data is StrataGraph {
+  if (!data || typeof data !== 'object') return false;
+  const g = data as Record<string, unknown>;
+  return (
+    typeof g.schemaVersion === 'string' &&
+    typeof g.repoName === 'string' &&
+    typeof g.rootId === 'string' &&
+    Array.isArray(g.nodes) &&
+    Array.isArray(g.edges) &&
+    Array.isArray(g.diagnostics)
+  );
+}
 
 const LENS_OPTIONS: Array<{ id: LensId; label: string }> = [
   { id: 'architecture', label: 'Architecture' },
@@ -43,7 +57,7 @@ export function App() {
   const [flowAnchorId, setFlowAnchorId] = useState<string | null>(null);
   const [entityFilterId, setEntityFilterId] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [focusTargetId, setFocusTargetId] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ nodeId: string; seq: number } | null>(null);
   const [zoom, setZoom] = useState<number>(0.75);
   const [hopDepth, setHopDepth] = useState<HopDepth>(1);
   const [isolateImpact, setIsolateImpact] = useState<boolean>(false);
@@ -55,10 +69,23 @@ export function App() {
     fetch('/strata.graph.json')
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json() as Promise<StrataGraph>;
+        return res.json() as Promise<unknown>;
       })
       .then((data) => {
+        if (!isValidStrataGraph(data)) {
+          throw new Error('Invalid strata.graph.json schema');
+        }
         setGraph(data);
+        const initialLayout = computePerspectiveLayout(data, {
+          lens: 'architecture',
+          mode: 'territories',
+          selectedNodeId: null,
+          flowAnchorId: null,
+          entityFilterId: null,
+          hopDepth: 1,
+          isolateImpact: false,
+        });
+        setZoom(computeFitZoom(initialLayout.bounds));
       })
       .catch((err) => {
         setError(
@@ -83,17 +110,27 @@ export function App() {
       activeLens === 'execution_flow' ||
       activeLens === 'data_lifecycle');
 
+  useEffect(() => {
+    if (!selectedNodeId && isolateImpact) {
+      setIsolateImpact(false);
+    }
+  }, [selectedNodeId, isolateImpact]);
+
+  const layoutSelectedId = activeLens === 'contracts_blast_radius' ? selectedNodeId : null;
+  const layoutIsolate = activeLens === 'contracts_blast_radius' ? isolateImpact : false;
+
   const spatialLayout = useMemo(() => {
     if (!graph) return null;
     return computePerspectiveLayout(graph, {
       lens: activeLens,
       mode: spatialMode,
-      selectedNodeId,
+      selectedNodeId: layoutSelectedId,
       flowAnchorId: effectiveFlowAnchorId,
       entityFilterId,
       hopDepth,
+      isolateImpact: layoutIsolate,
     });
-  }, [graph, activeLens, spatialMode, selectedNodeId, effectiveFlowAnchorId, entityFilterId, hopDepth]);
+  }, [graph, activeLens, spatialMode, layoutSelectedId, effectiveFlowAnchorId, entityFilterId, hopDepth, layoutIsolate]);
 
   const lighting = useMemo(() => {
     if (!graph) return null;
@@ -150,9 +187,23 @@ export function App() {
     return getVerificationSummary(graph, selectedNodeId);
   }, [graph, selectedNodeId]);
 
+  const selectedBreadcrumbs = useMemo(() => {
+    if (!graph || !selectedNode) return [];
+    const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+    const chain: string[] = [];
+    let cur = selectedNode.parentId ? byId.get(selectedNode.parentId) : undefined;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      chain.unshift(cur.name);
+      cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    }
+    return chain;
+  }, [graph, selectedNode]);
+
   const handleFocusNode = (nodeId: string) => {
     setSelectedNodeId(nodeId);
-    setFocusTargetId(nodeId);
+    setFocusRequest((prev) => ({ nodeId, seq: (prev?.seq ?? 0) + 1 }));
   };
 
   const handleSwitchLens = (nextLens: LensId) => {
@@ -169,7 +220,7 @@ export function App() {
   const handleQuickJump = (node: GraphNode) => {
     setSearchQuery('');
     setSelectedNodeId(node.id);
-    setFocusTargetId(node.id);
+    setFocusRequest((prev) => ({ nodeId: node.id, seq: (prev?.seq ?? 0) + 1 }));
     if (activeLens === 'execution_flow') {
       setFlowAnchorId(node.id);
     } else if (activeLens === 'data_lifecycle' && (node.kind === 'db_entity' || node.kind === 'datastore')) {
@@ -306,16 +357,16 @@ export function App() {
                   </span>
                 </div>
               )}
-              {routeDiagnostics.length > 0 && (
-                <span className="impact-pill warn" title={routeDiagnostics.map((d) => d.message).join('\n')}>
-                  ⚠ {routeDiagnostics.length} route warning{routeDiagnostics.length === 1 ? '' : 's'}
-                </span>
-              )}
             </div>
           )}
         </div>
 
         <div className="topbar-tools">
+          {routeDiagnostics.length > 0 && (
+            <span className="impact-pill warn" title={routeDiagnostics.map((d) => d.message).join('\n')}>
+              ⚠ {routeDiagnostics.length} warning{routeDiagnostics.length === 1 ? '' : 's'}
+            </span>
+          )}
           <div className="search-box">
             <input
               type="search"
@@ -384,7 +435,7 @@ export function App() {
               onSelectNode={setSelectedNodeId}
               suppressNoise={suppressNoise}
               overlayActive={overlayActive}
-              focusTargetId={focusTargetId}
+              focusRequest={focusRequest}
             />
           )}
         </section>
@@ -392,6 +443,7 @@ export function App() {
         <ContractCard
           node={selectedNode}
           childCount={selectedChildCount}
+          breadcrumbs={selectedBreadcrumbs}
           linkedTests={selectedVerification?.linkedTests ?? []}
           onDrillDown={handleFocusNode}
         />

@@ -76,15 +76,14 @@ function discoverOpenApiFiles(repoRoot: string): string[] {
           !lower.includes('package-lock') &&
           !lower.includes('tsconfig')
         ) {
-          // Quick sniff of first 512 bytes for openapi 3.x marker
+          // Scan up to 2 MB for openapi 3.x marker (handles long license/comment headers)
           try {
-            const fd = fs.openSync(fullPath, 'r');
-            const buf = Buffer.alloc(512);
-            const bytesRead = fs.readSync(fd, buf, 0, 512, 0);
-            fs.closeSync(fd);
-            const head = buf.subarray(0, bytesRead).toString('utf8');
-            if (/["']?openapi["']?\s*:\s*["']?3\./i.test(head)) {
-              results.push(fullPath);
+            const st = fs.statSync(fullPath);
+            if (st.size <= 2 * 1024 * 1024) {
+              const content = fs.readFileSync(fullPath, 'utf8');
+              if (/["']?openapi["']?\s*:\s*["']?3\./i.test(content)) {
+                results.push(fullPath);
+              }
             }
           } catch {
             // ignore unreadable files
@@ -137,7 +136,13 @@ export function extractOpenApi(repoRoot: string, systemId: string): OpenApiExtra
       continue;
     }
 
-    if (!parsed || typeof parsed !== 'object' || !parsed.paths || typeof parsed.paths !== 'object') {
+    if (!parsed || typeof parsed !== 'object' || !parsed.paths || typeof parsed.paths !== 'object' || Array.isArray(parsed.paths)) {
+      diagnostics.push({
+        severity: 'warning',
+        code: 'OPENAPI_PARSE_ERROR',
+        message: `OpenAPI spec ${rel} is missing a valid paths object`,
+        sourceRef: { file: rel, startLine: 1, endLine: 1 },
+      });
       continue;
     }
 
@@ -151,7 +156,13 @@ export function extractOpenApi(repoRoot: string, systemId: string): OpenApiExtra
         if (!op || typeof op !== 'object') continue;
 
         const verb = methodKey.toUpperCase();
-        const nodeId = `l4:contract:${methodKey}-${slugify(routePath)}`;
+        let h = 2166136261 >>> 0;
+        for (let i = 0; i < routePath.length; i++) {
+          h ^= routePath.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        const routeHash = (h >>> 0).toString(36).slice(0, 6);
+        const nodeId = `l4:contract:${methodKey}-${slugify(routePath)}-${routeHash}`;
         const sourceRef: SourceRef = { file: rel, startLine: 1, endLine: 1 };
 
         const inputs: string[] = [];

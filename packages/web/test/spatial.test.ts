@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeCurvedEdgePath,
+  computeFitZoom,
   computeLightingState,
   computePerspectiveLayout,
   computeSpatialLayout,
@@ -133,7 +134,7 @@ describe('Spatial Engine (v2)', () => {
     expect(layout.tethers.length).toBe(5);
   });
 
-  it('dynamically updates parent territory hulls when a child node is dragged', () => {
+  it('computes deterministic nested territory hulls from node positions', () => {
     const layout = computeSpatialLayout(multiLevelGraph, 'territories');
     const hullsBefore = computeTerritoryHulls(multiLevelGraph, layout.positions);
     expect(hullsBefore.some((h) => h.nodeId === 'l3:cap:checkout')).toBe(true);
@@ -408,5 +409,28 @@ describe('v3 Perspective-Driven Layouts & Strict Edge Ownership', () => {
     expect(upstreamPos.x).toBeLessThan(0);
     expect(downstreamPos.x).toBeGreaterThan(0);
     expect(layout.unconnectedBand?.nodeIds.has('l1:datastore:postgres')).toBe(true);
+  });
+
+  it('filters layout to impacted subgraph and omits unconnected band when isolateImpact is enabled', () => {
+    const isolated = computePerspectiveLayout(richGraph, {
+      lens: 'contracts_blast_radius',
+      mode: 'territories',
+      selectedNodeId: 'l4:api:checkout',
+      flowAnchorId: null,
+      entityFilterId: null,
+      hopDepth: 1,
+      isolateImpact: true,
+    });
+    expect(isolated.unconnectedBand).toBeUndefined();
+    expect(isolated.nodes.length).toBeLessThan(richGraph.nodes.length);
+    expect(isolated.nodeById.has('l4:api:checkout')).toBe(true);
+    expect(isolated.nodeById.has('l1:datastore:postgres')).toBe(false);
+  });
+
+  it('computes dynamic fit zoom that scales down for wide graphs', () => {
+    const smallFit = computeFitZoom({ width: 600, height: 400 });
+    const hugeFit = computeFitZoom({ width: 4000, height: 3000 });
+    expect(hugeFit).toBeLessThan(smallFit);
+    expect(hugeFit).toBeGreaterThanOrEqual(0.15);
   });
 });

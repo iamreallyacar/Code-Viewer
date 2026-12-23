@@ -295,6 +295,7 @@ export function enrichRulesAndVerification(
       });
 
       const importedTargets = extractRelativeImportTargets(repoRoot, absTestFile, content);
+      const tokenSet = new Set<string>(content.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []);
 
       for (const matcher of targetMatchers) {
         let matched = false;
@@ -315,11 +316,10 @@ export function enrichRulesAndVerification(
           }
         }
 
-        // Match 3: Symbol / export identifier reference
+        // Match 3: Symbol / export identifier reference (O(1) Set lookup)
         if (!matched) {
           for (const sym of matcher.symbols) {
-            const symRe = new RegExp(`\\b${escapeRegExp(sym)}\\b`);
-            if (symRe.test(content)) {
+            if (tokenSet.has(sym)) {
               matched = true;
               break;
             }

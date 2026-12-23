@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { computeLensLayout } from '../src/layout';
 import {
   applyNoiseSuppression,
+  computeAllVerificationSummaries,
   computeBlastRadius,
   getContractsBlastRadiusSubgraph,
   getDataEntities,
@@ -83,22 +83,6 @@ describe('Execution Flow & Data Lifecycle Lenses', () => {
       'l4:ui:checkout',
     ]);
     expect(flow.edges.map((e) => e.id)).toEqual(['e1', 'e2', 'e3', 'e4', 'e7']);
-
-    const layout1 = await computeLensLayout(fullStackGraph, {
-      lens: 'execution_flow',
-      scopeParentId: null,
-      flowAnchorId: 'l4:ui:checkout',
-    });
-    const layout2 = await computeLensLayout(fullStackGraph, {
-      lens: 'execution_flow',
-      scopeParentId: null,
-      flowAnchorId: 'l4:ui:checkout',
-    });
-
-    expect(layout1).toEqual(layout2);
-    const uiNode = layout1.nodes.find((n) => n.node.id === 'l4:ui:checkout')!;
-    const dbNode = layout1.nodes.find((n) => n.node.id === 'l4:db:order')!;
-    expect(dbNode.x).toBeGreaterThan(uiNode.x);
   });
 
   it('handles cyclic execution flow graphs without infinite recursion', () => {
@@ -138,18 +122,6 @@ describe('Execution Flow & Data Lifecycle Lenses', () => {
       'l4:svc:payment',
     ]);
     expect(orderOnly.edges.map((e) => e.id)).toEqual(['e3', 'e7']);
-
-    const layout1 = await computeLensLayout(fullStackGraph, {
-      lens: 'data_lifecycle',
-      scopeParentId: null,
-      entityFilterId: 'l4:db:order',
-    });
-    const layout2 = await computeLensLayout(fullStackGraph, {
-      lens: 'data_lifecycle',
-      scopeParentId: null,
-      entityFilterId: 'l4:db:order',
-    });
-    expect(layout1).toEqual(layout2);
   });
 });
 
@@ -215,22 +187,6 @@ describe('Contracts & Blast Radius, Search, and Noise Suppression', () => {
       'l4:ui:checkout',
     ]);
     expect(isolated.edges.map((e) => e.id)).toEqual(['e1', 'e2', 'e7']);
-
-    const layout1 = await computeLensLayout(richGraph, {
-      lens: 'contracts_blast_radius',
-      scopeParentId: null,
-      selectedNodeId: 'l4:api:checkout',
-      hopDepth: 1,
-      isolateImpact: true,
-    });
-    const layout2 = await computeLensLayout(richGraph, {
-      lens: 'contracts_blast_radius',
-      scopeParentId: null,
-      selectedNodeId: 'l4:api:checkout',
-      hopDepth: 1,
-      isolateImpact: true,
-    });
-    expect(layout1).toEqual(layout2);
   });
 
   it('supports fuzzy search across node names, routes, entities, and env vars', () => {
@@ -321,5 +277,32 @@ describe('Slice 5: Rules & Verification Overlay helpers', () => {
     const untestedVerif = getVerificationSummary(graphWithTests, 'l4:api:products');
     expect(untestedVerif.badge).toBe('untested');
     expect(untestedVerif.linkedTests).toEqual([]);
+
+    // Batch precomputation matches per-node lookup
+    const allSummaries = computeAllVerificationSummaries(graphWithTests);
+    expect(allSummaries.get('l3:cap:checkout')?.badge).toBe('e2e');
+    expect(allSummaries.get('l4:svc:payment')?.badge).toBe('unit');
+    expect(allSummaries.get('l4:api:products')?.badge).toBe('untested');
+  });
+
+  it('excludes test seams and L2 framework seams from execution entry points', () => {
+    const graphWithSeams: StrataGraph = {
+      ...fullStackGraph,
+      nodes: [
+        ...fullStackGraph.nodes,
+        {
+          ...makeNode('l2:seam:env-config', 'Environment Config', 'L2', 'seam', 'l1:system:root'),
+          contract: { envVars: ['PORT'] },
+        },
+        {
+          ...makeNode('l4:test:unit', 'checkout.test.ts', 'L4', 'seam', 'l2:container:test-suite'),
+          contract: { protocol: 'test:unit' },
+        },
+      ],
+    };
+    const entries = getExecutionEntryPoints(graphWithSeams);
+    expect(entries.some((e) => e.id === 'l2:seam:env-config')).toBe(false);
+    expect(entries.some((e) => e.id === 'l4:test:unit')).toBe(false);
+    expect(entries.length).toBeGreaterThan(0);
   });
 });

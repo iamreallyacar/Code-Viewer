@@ -89,10 +89,13 @@ function makeEdge(source: string, target: string, kind: GraphEdge['kind'], label
 }
 
 function stripComments(source: string): string {
-  // Preserve line numbers by replacing comment chars with spaces (keeping newlines)
+  // Preserve line numbers without creating massive space runs that cause regex backtracking
   return source
-    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
-    .replace(/\/\/[^\n]*/g, (m) => ' '.repeat(m.length));
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => {
+      const newlines = m.match(/\n/g);
+      return newlines ? newlines.join('') : ' ';
+    })
+    .replace(/\/\/[^\n]*/g, '');
 }
 
 function lineNumberAt(text: string, index: number): number {
@@ -260,8 +263,8 @@ function parseClassesInFile(repoRoot: string, absPath: string): { classes: Parse
   const lineCount = raw.split(/\r?\n/).length;
   const classes: ParsedClass[] = [];
 
-  // Match optional leading attributes + class/record declaration
-  const classRe = /((?:\s*\[(?:[^\]"]|"[^"]*")*\]\s*)*)(?:public|internal|private|protected)?\s*(?:sealed|abstract|partial|static)?\s*(?:class|record)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*<[^>]+>)?(?:\s*\(([^)]*)\))?(?:\s*:\s*([^{]+))?\s*\{/g;
+  // Match optional leading attributes + class/record declaration (linear-time, no nested \s* backtracking)
+  const classRe = /((?:\[(?:[^\]"]|"[^"]*")*\][ \t\r\n]*)*)(?:(?:public|internal|private|protected)[ \t\r\n]+)?(?:(?:sealed|abstract|partial|static)[ \t\r\n]+)?(?:class|record)[ \t\r\n]+([A-Za-z_][A-Za-z0-9_]*)(?:[ \t]*<[^>]+>)?(?:[ \t]*\(([^)]*)\))?(?:[ \t\r\n]*:[ \t\r\n]*([^{]+))?[ \t\r\n]*\{/g;
   let m: RegExpExecArray | null;
   while ((m = classRe.exec(stripped)) !== null) {
     const attrBlock = m[1] ?? '';
@@ -426,27 +429,38 @@ export function extractDotNet(
     });
     addEdge(makeEdge(systemId, efSeamId, 'CONTAINS'));
 
-    // Connect EF Core seam to datastore if present (or infer from provider package)
-    let datastoreId = existingNodes.find((n) => n.kind === 'datastore')?.id ?? null;
-    if (!datastoreId) {
-      const hasPostgres = Array.from(allPackages).some((p) => /Npgsql/i.test(p));
-      const hasSqlServer = Array.from(allPackages).some((p) => /SqlServer/i.test(p));
-      const hasSqlite = Array.from(allPackages).some((p) => /Sqlite/i.test(p));
-      if (hasPostgres || hasSqlServer || hasSqlite) {
-        const dbName = hasPostgres ? 'PostgreSQL' : hasSqlServer ? 'SQL Server' : 'SQLite';
-        datastoreId = `l1:datastore:${slugify(dbName)}`;
-        addNode({
-          id: datastoreId,
-          name: dbName,
-          abstractionLevel: 'L1',
-          kind: 'datastore',
-          parentId: null,
-          contract: { summary: `EF Core datastore (${dbName})` },
-          sideEffects: emptySideEffects(),
-          metrics: emptyMetrics(),
-          sourceRefs: [],
-        });
-      }
+    // Connect EF Core seam to provider-matched datastore if present (or infer from provider package)
+    const hasPostgres = Array.from(allPackages).some((p) => /Npgsql/i.test(p));
+    const hasSqlServer = Array.from(allPackages).some((p) => /SqlServer/i.test(p));
+    const hasSqlite = Array.from(allPackages).some((p) => /Sqlite/i.test(p));
+    const expectedProtocol = hasPostgres ? 'PostgreSQL' : hasSqlServer ? 'SQL Server' : hasSqlite ? 'SQLite' : null;
+
+    let datastoreId =
+      (expectedProtocol
+        ? existingNodes.find(
+            (n) =>
+              n.kind === 'datastore' &&
+              (n.contract.protocol?.toLowerCase() === expectedProtocol.toLowerCase() ||
+                n.name.toLowerCase().includes(expectedProtocol.toLowerCase())),
+          )?.id
+        : undefined) ??
+      existingNodes.find((n) => n.kind === 'datastore' && !/redis|cache/i.test(n.name + ' ' + (n.contract.protocol ?? '')))?.id ??
+      existingNodes.find((n) => n.kind === 'datastore')?.id ??
+      null;
+    if (!datastoreId && expectedProtocol) {
+      const dbName = expectedProtocol;
+      datastoreId = `l1:datastore:${slugify(dbName)}`;
+      addNode({
+        id: datastoreId,
+        name: dbName,
+        abstractionLevel: 'L1',
+        kind: 'datastore',
+        parentId: null,
+        contract: { summary: `EF Core datastore (${dbName})`, protocol: dbName },
+        sideEffects: emptySideEffects(),
+        metrics: emptyMetrics(),
+        sourceRefs: [],
+      });
     }
     if (datastoreId) {
       addEdge(makeEdge(efSeamId, datastoreId, 'WRITES_ENTITY', 'EF Core'));
@@ -599,8 +613,8 @@ export function extractDotNet(
       .filter((a) => /^Authorize\b/.test(a))
       .map((a) => a);
 
-    // Find action methods with [HttpGet/Post/Put/Patch/Delete(...)]
-    const actionRe = /((?:\s*\[(?:[^\]"]|"[^"]*")*\]\s*)+)(?:public\s+)?(?:async\s+)?[A-Za-z_][A-Za-z0-9_<>.?,\s]*\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*\{/g;
+    // Find action methods with [HttpGet/Post/Put/Patch/Delete(...)] (linear-time, no nested \s* backtracking)
+    const actionRe = /((?:\[(?:[^\]"]|"[^"]*")*\][ \t\r\n]*)+)(?:public[ \t\r\n]+)?(?:async[ \t\r\n]+)?[A-Za-z_][A-Za-z0-9_<>.?, ]*[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(([^)]*)\)[ \t\r\n]*\{/g;
     let am: RegExpExecArray | null;
     while ((am = actionRe.exec(cls.body)) !== null) {
       const attrBlock = am[1] ?? '';
@@ -674,16 +688,34 @@ export function extractDotNet(
     }
   }
 
-  // 4. Extract Minimal API endpoints (MapGroup + MapGet/MapPost/MapPut/MapPatch/MapDelete)
+  // 4. Extract Minimal API endpoints (project-wide MapGroup chains + MapGet/MapPost/MapPut/MapPatch/MapDelete)
+  const globalRootGroups = new Map<string, string>();
+  const globalGroupDefRe = /(?:var|[A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*)\.MapGroup\s*\(\s*"([^"]*)"\s*\)/g;
   for (const pf of parsedFiles) {
-    const groupPrefixes = new Map<string, string>();
-    const groupRe = /(?:var|[A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*[A-Za-z_][A-Za-z0-9_]*\.MapGroup\s*\(\s*"([^"]+)"\s*\)/g;
+    let gm: RegExpExecArray | null;
+    while ((gm = globalGroupDefRe.exec(pf.stripped)) !== null) {
+      const lhs = gm[1]!;
+      const rhs = gm[2]!;
+      const seg = gm[3]!;
+      if (/^(app|builder|routes|endpoints)$/i.test(rhs) && seg) {
+        globalRootGroups.set(lhs, seg);
+      }
+    }
+  }
+
+  for (const pf of parsedFiles) {
+    const groupPrefixes = new Map<string, string>(globalRootGroups);
+    const groupRe = /(?:var|[A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*)\.MapGroup\s*\(\s*(?:"([^"]*)"|string\.Empty)\s*\)/g;
     let gm: RegExpExecArray | null;
     while ((gm = groupRe.exec(pf.stripped)) !== null) {
-      groupPrefixes.set(gm[1]!, gm[2]!);
+      const lhs = gm[1]!;
+      const rhs = gm[2]!;
+      const seg = gm[3] ?? '';
+      const parentPrefix = groupPrefixes.get(rhs) ?? '';
+      groupPrefixes.set(lhs, joinRoute(parentPrefix, seg));
     }
 
-    const mapRe = /([A-Za-z_][A-Za-z0-9_]*)\.Map(Get|Post|Put|Patch|Delete)\s*\(\s*"([^"]+)"/g;
+    const mapRe = /([A-Za-z_][A-Za-z0-9_]*)\.Map(Get|Post|Put|Patch|Delete)\s*\(\s*"([^"]*)"/g;
     let mm: RegExpExecArray | null;
     while ((mm = mapRe.exec(pf.stripped)) !== null) {
       const receiver = mm[1]!;

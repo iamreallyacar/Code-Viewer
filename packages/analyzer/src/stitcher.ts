@@ -101,9 +101,9 @@ export function stitchCrossLanguageSeams(
     const matchedOp = opCandidates.find((op) => op.method.toUpperCase() === verb);
 
     const epCandidates = endpointsByRoute.get(norm) ?? [];
-    const matchedEp =
-      epCandidates.find((ep) => (ep.contract.method ?? 'GET').toUpperCase() === verb) ??
-      (epCandidates.length === 1 ? epCandidates[0] : undefined);
+    const matchedEp = epCandidates.find(
+      (ep) => (ep.contract.method ?? 'GET').toUpperCase() === verb,
+    );
 
     if (matchedOp) {
       addEdge(makeEdge(call.sourceNodeId, matchedOp.nodeId, 'CONSUMES_CONTRACT', `${verb} ${call.path}`));

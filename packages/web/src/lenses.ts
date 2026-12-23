@@ -49,6 +49,15 @@ export interface LensSubgraph {
 
 const ENTRY_POINT_KINDS = new Set(['ui_route', 'api_endpoint', 'seam']);
 
+const EXECUTION_FLOW_TRAVERSAL_KINDS = new Set([
+  'CALLS_HTTP',
+  'CALLS_INTERNAL',
+  'CALLS_EXTERNAL',
+  'READS_ENTITY',
+  'WRITES_ENTITY',
+  'MUTATES_STATE',
+]);
+
 const FLOW_EDGE_KINDS = new Set([
   'CALLS_HTTP',
   'CALLS_INTERNAL',
@@ -73,22 +82,39 @@ function computeChildCounts(graph: StrataGraph): Map<string, number> {
   return childCounts;
 }
 
-export function getExecutionEntryPoints(graph: StrataGraph): GraphNode[] {
-  const outgoingFlowSources = new Set(
-    graph.edges.filter((e) => FLOW_EDGE_KINDS.has(e.kind)).map((e) => e.source),
-  );
+function isRealEntryPoint(node: GraphNode): boolean {
+  if (!ENTRY_POINT_KINDS.has(node.kind)) return false;
+  if (node.kind === 'seam') {
+    if (node.contract.protocol?.startsWith('test:')) return false;
+    if (node.abstractionLevel !== 'L4') return false;
+  }
+  return true;
+}
 
-  const primary = graph.nodes
-    .filter((n) => ENTRY_POINT_KINDS.has(n.kind))
-    .sort((a, b) => a.id.localeCompare(b.id));
+export function getExecutionEntryPoints(graph: StrataGraph): GraphNode[] {
+  const outgoingFlowCount = new Map<string, number>();
+  for (const e of graph.edges) {
+    if (EXECUTION_FLOW_TRAVERSAL_KINDS.has(e.kind)) {
+      outgoingFlowCount.set(e.source, (outgoingFlowCount.get(e.source) ?? 0) + 1);
+    }
+  }
+
+  const byFlowThenId = (a: GraphNode, b: GraphNode) => {
+    const aHas = (outgoingFlowCount.get(a.id) ?? 0) > 0 ? 1 : 0;
+    const bHas = (outgoingFlowCount.get(b.id) ?? 0) > 0 ? 1 : 0;
+    if (aHas !== bHas) return bHas - aHas;
+    return a.id.localeCompare(b.id);
+  };
+
+  const primary = graph.nodes.filter(isRealEntryPoint).sort(byFlowThenId);
 
   if (primary.length > 0) {
     return primary;
   }
 
   return graph.nodes
-    .filter((n) => outgoingFlowSources.has(n.id))
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .filter((n) => (outgoingFlowCount.get(n.id) ?? 0) > 0)
+    .sort(byFlowThenId);
 }
 
 export function getDataEntities(graph: StrataGraph): GraphNode[] {
@@ -125,7 +151,7 @@ export function getExecutionFlowSubgraph(
   }
 
   const flowEdges = graph.edges
-    .filter((e) => FLOW_EDGE_KINDS.has(e.kind))
+    .filter((e) => EXECUTION_FLOW_TRAVERSAL_KINDS.has(e.kind))
     .sort((a, b) => a.id.localeCompare(b.id));
 
   const outgoingBySource = new Map<string, GraphEdge[]>();
@@ -571,4 +597,61 @@ export function getVerificationSummary(graph: StrataGraph, nodeId: string): Veri
   );
 
   return { badge: bestBadge, linkedTests };
+}
+
+export function computeAllVerificationSummaries(
+  graph: StrataGraph,
+): Map<string, VerificationSummary> {
+  const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
+  const directTests = new Map<string, Map<string, LinkedTestInfo>>();
+
+  for (const edge of graph.edges) {
+    if (edge.kind !== 'TESTS') continue;
+    const testNode = nodeById.get(edge.source);
+    if (!testNode || testNode.kind === 'container') continue;
+    const category = parseTestCategory(edge.label, testNode.contract.protocol);
+    const info: LinkedTestInfo = {
+      id: testNode.id,
+      name: testNode.name,
+      file: testNode.sourceRefs[0]?.file ?? testNode.name,
+      category,
+    };
+
+    // Propagate up ancestor chain in one pass
+    let curId: string | null | undefined = edge.target;
+    const visited = new Set<string>();
+    while (curId && !visited.has(curId)) {
+      visited.add(curId);
+      let map = directTests.get(curId);
+      if (!map) {
+        map = new Map<string, LinkedTestInfo>();
+        directTests.set(curId, map);
+      }
+      if (!map.has(info.id)) {
+        map.set(info.id, info);
+      }
+      curId = nodeById.get(curId)?.parentId;
+    }
+  }
+
+  const summaries = new Map<string, VerificationSummary>();
+  for (const node of graph.nodes) {
+    const map = directTests.get(node.id);
+    let bestBadge: VerificationBadge = 'untested';
+    const linkedTests: LinkedTestInfo[] = [];
+    if (map) {
+      for (const info of map.values()) {
+        linkedTests.push(info);
+        if (VERIFICATION_RANK[info.category] > VERIFICATION_RANK[bestBadge]) {
+          bestBadge = info.category;
+        }
+      }
+      linkedTests.sort((a, b) => a.file.localeCompare(b.file));
+    }
+    if (bestBadge === 'untested' && node.metrics.testTouchCount > 0) {
+      bestBadge = 'unit';
+    }
+    summaries.set(node.id, { badge: bestBadge, linkedTests });
+  }
+  return summaries;
 }
