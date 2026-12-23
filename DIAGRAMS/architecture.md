@@ -14,4 +14,5 @@ flowchart TD
   end
   l1_actor_browser -->|CALLS_HTTP: HTTPS| l1_system_root
   l4_service_packages_web_src_app -->|CALLS_INTERNAL| l4_service_packages_web_src_components_contractcard
+  l4_service_packages_web_src_app -->|CALLS_INTERNAL| l4_service_packages_web_src_components_spatialcanvas
 ```

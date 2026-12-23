@@ -1,20 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ContractCard } from './components/ContractCard';
-import { computeLensLayout, getBreadcrumbs, type LayoutResult } from './layout';
+import { SpatialCanvas } from './components/SpatialCanvas';
 import {
   computeBlastRadius,
-  getContractsBlastRadiusSubgraph,
   getDataEntities,
-  getDataLifecycleSubgraph,
   getExecutionEntryPoints,
-  getExecutionFlowSubgraph,
-  getRuleDensityTier,
   getVerificationSummary,
-  isBoundarySeamNode,
   searchNodes,
   type HopDepth,
   type LensId,
 } from './lenses';
+import {
+  computeLightingState,
+  computeSpatialLayout,
+  type SpatialMode,
+} from './spatial';
 import type { GraphNode, StrataGraph } from './types';
 
 const LENS_OPTIONS: Array<{ id: LensId; label: string }> = [
@@ -24,43 +24,33 @@ const LENS_OPTIONS: Array<{ id: LensId; label: string }> = [
   { id: 'contracts_blast_radius', label: 'Contracts & Blast Radius' },
 ];
 
+const MODE_OPTIONS: Array<{ id: SpatialMode; label: string }> = [
+  { id: 'territories', label: 'Territories' },
+  { id: 'constellation', label: 'Constellation' },
+];
+
 const HOP_OPTIONS: Array<{ value: HopDepth; label: string }> = [
   { value: 1, label: '1 Hop' },
   { value: 2, label: '2 Hops' },
   { value: 'full', label: 'Full' },
 ];
 
-function edgeStrokeColor(kind: string): string {
-  switch (kind) {
-    case 'READS_ENTITY':
-      return '#38bdf8';
-    case 'WRITES_ENTITY':
-      return '#f59e0b';
-    case 'MUTATES_STATE':
-      return '#c084fc';
-    case 'CALLS_EXTERNAL':
-      return '#fb7185';
-    case 'CALLS_HTTP':
-      return '#22d3ee';
-    default:
-      return '#64748b';
-  }
-}
-
 export function App() {
   const [graph, setGraph] = useState<StrataGraph | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [spatialMode, setSpatialMode] = useState<SpatialMode>('territories');
   const [activeLens, setActiveLens] = useState<LensId>('architecture');
-  const [scopeParentId, setScopeParentId] = useState<string | null>(null);
   const [flowAnchorId, setFlowAnchorId] = useState<string | null>(null);
   const [entityFilterId, setEntityFilterId] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [focusTargetId, setFocusTargetId] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<number>(0.75);
   const [hopDepth, setHopDepth] = useState<HopDepth>(1);
   const [isolateImpact, setIsolateImpact] = useState<boolean>(false);
   const [suppressNoise, setSuppressNoise] = useState<boolean>(false);
   const [showRulesOverlay, setShowRulesOverlay] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [layout, setLayout] = useState<LayoutResult | null>(null);
+  const [resetCounter, setResetCounter] = useState<number>(0);
 
   useEffect(() => {
     fetch('/strata.graph.json')
@@ -70,7 +60,6 @@ export function App() {
       })
       .then((data) => {
         setGraph(data);
-        setSelectedNodeId(data.rootId);
       })
       .catch((err) => {
         setError(
@@ -89,34 +78,31 @@ export function App() {
     return entryPoints[0]?.id ?? null;
   }, [flowAnchorId, graph, entryPoints]);
 
-  useEffect(() => {
-    if (!graph) return;
-    let cancelled = false;
-    computeLensLayout(graph, {
+  const spatialLayout = useMemo(() => {
+    if (!graph) return null;
+    return computeSpatialLayout(graph, spatialMode);
+  }, [graph, spatialMode]);
+
+  const lighting = useMemo(() => {
+    if (!graph) return null;
+    return computeLightingState(graph, {
       lens: activeLens,
-      scopeParentId,
+      zoom,
+      selectedNodeId,
       flowAnchorId: effectiveFlowAnchorId,
       entityFilterId,
-      selectedNodeId,
       hopDepth,
       isolateImpact,
-      suppressNoise,
-    }).then((res) => {
-      if (!cancelled) setLayout(res);
     });
-    return () => {
-      cancelled = true;
-    };
   }, [
     graph,
     activeLens,
-    scopeParentId,
+    zoom,
+    selectedNodeId,
     effectiveFlowAnchorId,
     entityFilterId,
-    selectedNodeId,
     hopDepth,
     isolateImpact,
-    suppressNoise,
   ]);
 
   const blastRadius = useMemo(() => {
@@ -134,8 +120,6 @@ export function App() {
     if (!graph) return [];
     return graph.diagnostics.filter((d) => d.severity === 'warning' || d.severity === 'error');
   }, [graph]);
-
-  const breadcrumbs = useMemo(() => (graph ? getBreadcrumbs(graph, scopeParentId) : []), [graph, scopeParentId]);
 
   const selectedNode = useMemo(() => {
     if (!graph || !selectedNodeId) return null;
@@ -158,10 +142,9 @@ export function App() {
       activeLens === 'execution_flow' ||
       activeLens === 'data_lifecycle');
 
-  const handleDrillDown = (nodeId: string) => {
-    setActiveLens('architecture');
-    setScopeParentId(nodeId);
+  const handleFocusNode = (nodeId: string) => {
     setSelectedNodeId(nodeId);
+    setFocusTargetId(nodeId);
   };
 
   const handleSwitchLens = (nextLens: LensId) => {
@@ -172,48 +155,25 @@ export function App() {
       const isSelectedEntryPoint = selectedNodeId && entryPoints.some((e) => e.id === selectedNodeId);
       const nextAnchor = isSelectedEntryPoint ? selectedNodeId : effectiveFlowAnchorId;
       if (nextAnchor) setFlowAnchorId(nextAnchor);
-
-      const sub = getExecutionFlowSubgraph(graph, nextAnchor);
-      if (selectedNodeId && sub.nodes.some((n) => n.id === selectedNodeId)) {
-        return;
-      }
-      if (sub.activeAnchorId) {
-        setSelectedNodeId(sub.activeAnchorId);
-      }
-    } else if (nextLens === 'data_lifecycle') {
-      const sub = getDataLifecycleSubgraph(graph, entityFilterId);
-      if (selectedNodeId && sub.nodes.some((n) => n.id === selectedNodeId)) {
-        return;
-      }
-      if (dataEntities.length > 0) {
-        setSelectedNodeId(dataEntities[0].id);
-      }
-    } else if (nextLens === 'contracts_blast_radius') {
-      const sub = getContractsBlastRadiusSubgraph(graph, selectedNodeId, hopDepth, false);
-      if (selectedNodeId && sub.nodes.some((n) => n.id === selectedNodeId)) {
-        return;
-      }
-      if (sub.nodes.length > 0) {
-        setSelectedNodeId(sub.nodes[0].id);
-      }
     }
   };
 
   const handleQuickJump = (node: GraphNode) => {
     setSearchQuery('');
     setSelectedNodeId(node.id);
-    if (activeLens === 'architecture') {
-      setScopeParentId(node.parentId);
-    } else if (activeLens === 'execution_flow') {
+    setFocusTargetId(node.id);
+    if (activeLens === 'execution_flow') {
       setFlowAnchorId(node.id);
-    } else if (activeLens === 'data_lifecycle') {
-      if (node.kind === 'db_entity' || node.kind === 'datastore') {
-        setEntityFilterId(node.id);
-      } else {
-        setActiveLens('architecture');
-        setScopeParentId(node.parentId);
-      }
+    } else if (activeLens === 'data_lifecycle' && (node.kind === 'db_entity' || node.kind === 'datastore')) {
+      setEntityFilterId(node.id);
     }
+  };
+
+  const handleResetLayout = () => {
+    setZoom(0.75);
+    setSelectedNodeId(null);
+    setFocusTargetId(null);
+    setResetCounter((c) => c + 1);
   };
 
   return (
@@ -224,7 +184,20 @@ export function App() {
           {graph && <span className="repo-name">{graph.repoName}</span>}
         </div>
 
-        <div className="lens-switcher" role="tablist" aria-label="Perspective lenses">
+        <div className="mode-switcher" role="group" aria-label="Spatial mode">
+          {MODE_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className={spatialMode === opt.id ? 'lens-btn active' : 'lens-btn'}
+              onClick={() => setSpatialMode(opt.id)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="lens-switcher" role="tablist" aria-label="Perspective lighting modes">
           {LENS_OPTIONS.map((option) => (
             <button
               key={option.id}
@@ -240,26 +213,6 @@ export function App() {
         </div>
 
         <div className="topbar-context">
-          {activeLens === 'architecture' && (
-            <nav className="breadcrumbs" aria-label="Abstraction breadcrumbs">
-              {breadcrumbs.map((crumb, idx) => (
-                <span key={crumb.id ?? 'root'} className="crumb-item">
-                  {idx > 0 && <span className="sep">/</span>}
-                  <button
-                    type="button"
-                    className={crumb.id === scopeParentId ? 'crumb active' : 'crumb'}
-                    onClick={() => {
-                      setScopeParentId(crumb.id);
-                      if (crumb.id) setSelectedNodeId(crumb.id);
-                    }}
-                  >
-                    {crumb.label}
-                  </button>
-                </span>
-              ))}
-            </nav>
-          )}
-
           {activeLens === 'execution_flow' && (
             <div className="lens-controls">
               <label htmlFor="flow-anchor-select" className="control-label">
@@ -272,7 +225,7 @@ export function App() {
                 onChange={(e) => {
                   const nextId = e.target.value || null;
                   setFlowAnchorId(nextId);
-                  if (nextId) setSelectedNodeId(nextId);
+                  if (nextId) handleFocusNode(nextId);
                 }}
               >
                 {entryPoints.length === 0 ? (
@@ -300,7 +253,7 @@ export function App() {
                 onChange={(e) => {
                   const nextId = e.target.value || null;
                   setEntityFilterId(nextId);
-                  if (nextId) setSelectedNodeId(nextId);
+                  if (nextId) handleFocusNode(nextId);
                 }}
               >
                 <option value="">All Entities ({dataEntities.length})</option>
@@ -339,7 +292,7 @@ export function App() {
                 onClick={() => setIsolateImpact((prev) => !prev)}
                 disabled={!selectedNodeId}
               >
-                {isolateImpact ? 'Showing Isolated Impact' : 'Isolate Impact'}
+                {isolateImpact ? 'Isolated Impact' : 'Isolate Impact'}
               </button>
               {blastRadius && (
                 <div className="impact-summary">
@@ -393,7 +346,7 @@ export function App() {
             type="button"
             className={showRulesOverlay ? 'toggle-btn active' : 'toggle-btn'}
             onClick={() => setShowRulesOverlay((prev) => !prev)}
-            title="Toggle Rules & Verification heatmap overlay (branch complexity + static test linkage)"
+            title="Toggle Rules & Verification heatmap overlay"
           >
             {showRulesOverlay ? 'Rules & Tests: ON' : 'Rules & Tests'}
           </button>
@@ -406,129 +359,39 @@ export function App() {
           >
             {suppressNoise ? 'Noise Hidden' : 'Hide Noise'}
           </button>
+
+          <button
+            type="button"
+            className="toggle-btn"
+            onClick={handleResetLayout}
+            title="Reset dragged node positions and camera"
+          >
+            Reset Layout
+          </button>
         </div>
       </header>
 
       <main className="workspace">
-        <section className="canvas-pane">
+        <section className="canvas-pane spatial-pane">
           {error && <div className="banner error">{error}</div>}
-          {!error && !layout && <div className="banner">Computing deterministic ELK layout…</div>}
-          {!error && layout && layout.nodes.length === 0 && (
-            <div className="banner">
-              {activeLens === 'execution_flow'
-                ? 'No execution flow entry points or traced edges detected in this repository.'
-                : activeLens === 'data_lifecycle'
-                  ? 'No database entities or data lifecycle edges detected in this repository.'
-                  : 'No nodes visible at this abstraction level.'}
-            </div>
+          {!error && (!graph || !spatialLayout || !lighting) && (
+            <div className="banner">Computing deterministic spatial map…</div>
           )}
-          {layout && layout.nodes.length > 0 && (
-            <svg className="graph-svg" viewBox={`0 0 ${layout.width} ${layout.height}`}>
-              <defs>
-                <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                  <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b" />
-                </marker>
-              </defs>
-
-              {layout.edges.map(({ edge, points }) => {
-                if (points.length < 2) return null;
-                const d = points.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`).join(' ');
-                const mid = points[Math.floor(points.length / 2)];
-                const stroke = edgeStrokeColor(edge.kind);
-                const isDimmedEdge =
-                  activeLens === 'contracts_blast_radius' &&
-                  blastRadius !== null &&
-                  !blastRadius.impactedEdgeIds.has(edge.id);
-                return (
-                  <g key={edge.id} className={isDimmedEdge ? 'edge-group dimmed' : 'edge-group'}>
-                    <path d={d} fill="none" stroke={stroke} strokeWidth="1.75" markerEnd="url(#arrow)" />
-                    {(edge.label || activeLens !== 'architecture') && mid && (
-                      <text x={mid.x} y={mid.y - 6} textAnchor="middle" className="edge-label">
-                        {edge.label ?? edge.kind.toLowerCase().replace(/_/g, ' ')}
-                      </text>
-                    )}
-                  </g>
-                );
-              })}
-
-              {layout.nodes.map(({ node, x, y, width, height, childCount }) => {
-                const isSelected = node.id === selectedNodeId;
-                const isAnchor = activeLens === 'execution_flow' && node.id === effectiveFlowAnchorId;
-                const isBlastLens = activeLens === 'contracts_blast_radius';
-                const isUpstream = isBlastLens && blastRadius?.upstreamIds.has(node.id);
-                const isDownstream = isBlastLens && blastRadius?.downstreamIds.has(node.id);
-                const isDimmed =
-                  isBlastLens && blastRadius !== null && !blastRadius.allImpactedIds.has(node.id);
-                const isBoundary = isBlastLens && isBoundarySeamNode(node);
-                const ruleTier = overlayActive ? getRuleDensityTier(node.metrics.branchDensity) : null;
-                const verification = overlayActive && graph ? getVerificationSummary(graph, node.id) : null;
-
-                const classNames = [
-                  'node-group',
-                  `kind-${node.kind}`,
-                  isSelected ? 'selected' : '',
-                  isAnchor ? 'anchor' : '',
-                  isUpstream ? 'blast-upstream' : '',
-                  isDownstream ? 'blast-downstream' : '',
-                  isDimmed ? 'dimmed' : '',
-                  isBoundary ? 'boundary-seam' : '',
-                  ruleTier ? `overlay-rule-${ruleTier}` : '',
-                  verification ? `overlay-verif-${verification.badge}` : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ');
-
-                return (
-                  <g
-                    key={node.id}
-                    transform={`translate(${x}, ${y})`}
-                    className={classNames}
-                    onClick={() => setSelectedNodeId(node.id)}
-                    onDoubleClick={() => {
-                      if (activeLens === 'architecture' && childCount > 0) handleDrillDown(node.id);
-                    }}
-                  >
-                    <rect width={width} height={height} rx="10" ry="10" className="node-rect" />
-                    <text x="14" y="24" className="node-kind">
-                      {node.abstractionLevel} · {node.kind}
-                    </text>
-                    <text x="14" y="48" className="node-title">
-                      {node.name.length > 24 ? `${node.name.slice(0, 23)}…` : node.name}
-                    </text>
-                    {activeLens === 'architecture' && childCount > 0 && (
-                      <text x={width - 14} y="24" textAnchor="end" className="node-children">
-                        +{childCount} ▾
-                      </text>
-                    )}
-                    {isAnchor && (
-                      <text x={width - 14} y="24" textAnchor="end" className="node-anchor-badge">
-                        ENTRY
-                      </text>
-                    )}
-                    {isUpstream && (
-                      <text x={width - 14} y="24" textAnchor="end" className="node-upstream-badge">
-                        UPSTREAM
-                      </text>
-                    )}
-                    {isDownstream && !isUpstream && (
-                      <text x={width - 14} y="24" textAnchor="end" className="node-downstream-badge">
-                        DOWNSTREAM
-                      </text>
-                    )}
-                    {overlayActive && verification && (
-                      <text
-                        x={width - 14}
-                        y={height - 10}
-                        textAnchor="end"
-                        className={`node-verif-badge verif-${verification.badge}`}
-                      >
-                        B:{node.metrics.branchDensity} · {verification.badge.toUpperCase()}
-                      </text>
-                    )}
-                  </g>
-                );
-              })}
-            </svg>
+          {!error && graph && spatialLayout && lighting && (
+            <SpatialCanvas
+              graph={graph}
+              layout={spatialLayout}
+              mode={spatialMode}
+              lighting={lighting}
+              selectedNodeId={selectedNodeId}
+              zoom={zoom}
+              onZoomChange={setZoom}
+              onSelectNode={setSelectedNodeId}
+              suppressNoise={suppressNoise}
+              overlayActive={overlayActive}
+              focusTargetId={focusTargetId}
+              resetCounter={resetCounter}
+            />
           )}
         </section>
 
@@ -536,7 +399,7 @@ export function App() {
           node={selectedNode}
           childCount={selectedChildCount}
           linkedTests={selectedVerification?.linkedTests ?? []}
-          onDrillDown={handleDrillDown}
+          onDrillDown={handleFocusNode}
         />
       </main>
     </div>

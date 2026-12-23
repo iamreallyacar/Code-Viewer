@@ -180,6 +180,6 @@ v2 completely replaces the v1 ELK box-and-drill-down canvas with a unified, mult
 
 ### v2 Delivery Slices
 
-- [ ] **Slice 6 — Unified Spatial Engine, Depth-of-Field & Territories Mode:** Replace the ELK drill-down viewer with a deterministic seeded spatial canvas, depth-of-field node/edge opacity (`L1` default → `L4` ghost), curved weighted edges, session-only node dragging + Reset Layout, and **Territories (Nested Hulls)** mode.
-- [ ] **Slice 7 — Constellation Mode (Hub & Orbit):** Add the **Constellation** spatial mode (progressively sized hub nodes with orbiting children and containment tethers) and a toolbar toggle to switch cleanly between Territories and Constellation.
-- [ ] **Slice 8 — Focus-in-Context & Perspectives as Lighting Modes:** Wire click/zoom focal-plane shifting (dimming unrelated nodes while keeping outer layers vaguely visible) and adapt all 5 v1 perspectives + search + Semantic Contract Card to operate as in-place lighting/filter modes on the unified spatial canvas.
+- [x] **Slice 6 — Unified Spatial Engine, Depth-of-Field & Territories Mode:** Replace the ELK drill-down viewer with a deterministic seeded spatial canvas, depth-of-field node/edge opacity (`L1` default → `L4` ghost), curved weighted edges, session-only node dragging + Reset Layout, and **Territories (Nested Hulls)** mode.
+- [x] **Slice 7 — Constellation Mode (Hub & Orbit):** Add the **Constellation** spatial mode (progressively sized hub nodes with orbiting children and containment tethers) and a toolbar toggle to switch cleanly between Territories and Constellation.
+- [x] **Slice 8 — Focus-in-Context & Perspectives as Lighting Modes:** Wire click/zoom focal-plane shifting (dimming unrelated nodes while keeping outer layers vaguely visible) and adapt all 5 v1 perspectives + search + Semantic Contract Card to operate as in-place lighting/filter modes on the unified spatial canvas.

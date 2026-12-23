@@ -39,7 +39,7 @@ export function ContractCard({ node, childCount, linkedTests = [], onDrillDown }
         <h2>{node.name}</h2>
         {childCount > 0 && (
           <button type="button" className="drill-btn" onClick={() => onDrillDown(node.id)}>
-            Drill down ({childCount} {childCount === 1 ? 'child' : 'children'}) →
+            Center on node ({childCount} {childCount === 1 ? 'child' : 'children'})
           </button>
         )}
       </div>
