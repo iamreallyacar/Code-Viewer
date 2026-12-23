@@ -183,3 +183,33 @@ v2 completely replaces the v1 ELK box-and-drill-down canvas with a unified, mult
 - [x] **Slice 6 — Unified Spatial Engine, Depth-of-Field & Territories Mode:** Replace the ELK drill-down viewer with a deterministic seeded spatial canvas, depth-of-field node/edge opacity (`L1` default → `L4` ghost), curved weighted edges, session-only node dragging + Reset Layout, and **Territories (Nested Hulls)** mode.
 - [x] **Slice 7 — Constellation Mode (Hub & Orbit):** Add the **Constellation** spatial mode (progressively sized hub nodes with orbiting children and containment tethers) and a toolbar toggle to switch cleanly between Territories and Constellation.
 - [x] **Slice 8 — Focus-in-Context & Perspectives as Lighting Modes:** Wire click/zoom focal-plane shifting (dimming unrelated nodes while keeping outer layers vaguely visible) and adapt all 5 v1 perspectives + search + Semantic Contract Card to operate as in-place lighting/filter modes on the unified spatial canvas.
+
+---
+
+## 13. v3 Perspective-Driven Layouts & Strict Edge Filtering
+
+v3 replaces v2's static in-place perspective positioning and manual node dragging with deterministic, perspective-driven layouts and strict per-perspective edge visibility.
+
+### Core UX & Rendering Requirements
+
+1. **Remove Free-Form Dragging:**
+   - Remove manual node/cluster dragging, drag position overrides, dynamic hull recomputation on drag, and the **Reset Layout** control. All layouts are 100% deterministic.
+2. **Strict Per-Perspective Edge Visibility:**
+   - Edges belonging to other perspectives are **completely hidden** (never shown or dimmed) unless their perspective is active:
+     - **Architecture:** `CALLS_HTTP`, `CALLS_INTERNAL`, `CALLS_EXTERNAL`, `IMPLEMENTS_CONTRACT`, `CONSUMES_CONTRACT`
+     - **Execution Flow:** `CALLS_HTTP`, `CALLS_INTERNAL`, `CALLS_EXTERNAL` (+ terminal DB/external touches along the traced flow)
+     - **Data Lifecycle:** `READS_ENTITY`, `WRITES_ENTITY`, `MUTATES_STATE`
+     - **Contracts & Blast Radius:** `IMPLEMENTS_CONTRACT`, `CONSUMES_CONTRACT` (+ upstream/downstream edges of the selected node)
+     - **Rules & Verification (Overlay):** `TESTS` edges only when toggled on
+3. **Perspective-Driven Layouts with Smooth Transitions:**
+   - Switching perspectives deterministically rearranges nodes into a layout tailored to that perspective, smoothly animating node positions:
+     - **Architecture:** Containment layout (**Territories** & **Constellation** modes preserved; mode toggle shown only in Architecture).
+     - **Execution Flow:** Left-to-right layered flow (`Entry UI → API/Seam → Services → DB/External`).
+     - **Data Lifecycle:** Entity-centered layout (DB entities in the center, readers on one side, writers/mutators on the other).
+     - **Contracts & Blast Radius:** Seam-centered layout by default; concentric hop rings (`1-hop`, `2-hop`, `Full`) radiating from the selected node when focused.
+   - **Dimmed Unconnected Band:** In non-Architecture perspectives, nodes with no connections in the active perspective remain visible and dimmed in a tidy **"Unconnected"** band below the main layout so orphaned/unconnected nodes are easy to spot and inspect.
+
+### v3 Delivery Slices
+
+- [ ] **Slice 9 — Remove Dragging & Strict Edge Ownership:** Strip free-form node dragging and Reset Layout; hide all non-active perspective edges; scope the Territories/Constellation toggle to Architecture.
+- [ ] **Slice 10 — Perspective-Driven Layouts, Unconnected Band & Transitions:** Implement deterministic per-perspective layouts (Execution Flow L→R, Data Lifecycle entity-centered, Contracts/Blast Radius seam & hop-ring), the dimmed Unconnected band, and smooth animated node transitions between perspectives.
