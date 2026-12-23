@@ -1,7 +1,10 @@
 import ELK, { type ElkNode } from 'elkjs/lib/elk.bundled.js';
 import {
+  applyNoiseSuppression,
+  getContractsBlastRadiusSubgraph,
   getDataLifecycleSubgraph,
   getExecutionFlowSubgraph,
+  type HopDepth,
   type LensId,
 } from './lenses';
 import type { GraphEdge, GraphNode, StrataGraph } from './types';
@@ -32,6 +35,10 @@ export interface LensLayoutOptions {
   scopeParentId: string | null;
   flowAnchorId?: string | null;
   entityFilterId?: string | null;
+  selectedNodeId?: string | null;
+  hopDepth?: HopDepth;
+  isolateImpact?: boolean;
+  suppressNoise?: boolean;
 }
 
 const NODE_WIDTH = 220;
@@ -150,18 +157,34 @@ export async function computeLensLayout(
   graph: StrataGraph,
   options: LensLayoutOptions,
 ): Promise<LayoutResult> {
+  const suppress = Boolean(options.suppressNoise);
+
   if (options.lens === 'execution_flow') {
     const sub = getExecutionFlowSubgraph(graph, options.flowAnchorId ?? null);
-    return layoutSubgraph(sub.nodes, sub.edges, sub.childCounts, sub.direction);
+    const filtered = applyNoiseSuppression(sub.nodes, sub.edges, suppress);
+    return layoutSubgraph(filtered.nodes, filtered.edges, sub.childCounts, sub.direction);
   }
 
   if (options.lens === 'data_lifecycle') {
     const sub = getDataLifecycleSubgraph(graph, options.entityFilterId ?? null);
-    return layoutSubgraph(sub.nodes, sub.edges, sub.childCounts, sub.direction);
+    const filtered = applyNoiseSuppression(sub.nodes, sub.edges, suppress);
+    return layoutSubgraph(filtered.nodes, filtered.edges, sub.childCounts, sub.direction);
+  }
+
+  if (options.lens === 'contracts_blast_radius') {
+    const sub = getContractsBlastRadiusSubgraph(
+      graph,
+      options.selectedNodeId ?? null,
+      options.hopDepth ?? 1,
+      Boolean(options.isolateImpact),
+    );
+    const filtered = applyNoiseSuppression(sub.nodes, sub.edges, suppress);
+    return layoutSubgraph(filtered.nodes, filtered.edges, sub.childCounts, sub.direction);
   }
 
   const { nodes, edges, childCounts } = getVisibleScope(graph, options.scopeParentId);
-  return layoutSubgraph(nodes, edges, childCounts, 'DOWN');
+  const filtered = applyNoiseSuppression(nodes, edges, suppress);
+  return layoutSubgraph(filtered.nodes, filtered.edges, childCounts, 'DOWN');
 }
 
 export async function computeDeterministicLayout(

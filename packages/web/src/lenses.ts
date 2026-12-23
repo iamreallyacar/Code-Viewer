@@ -1,6 +1,28 @@
 import type { GraphEdge, GraphNode, StrataGraph } from './types';
 
-export type LensId = 'architecture' | 'execution_flow' | 'data_lifecycle';
+export type LensId =
+  | 'architecture'
+  | 'execution_flow'
+  | 'data_lifecycle'
+  | 'contracts_blast_radius';
+
+export type HopDepth = 1 | 2 | 'full';
+
+export interface BlastRadiusResult {
+  anchorId: string;
+  upstreamIds: Set<string>;
+  downstreamIds: Set<string>;
+  allImpactedIds: Set<string>;
+  impactedEdgeIds: Set<string>;
+  impactedCapabilityCount: number;
+  impactedEndpointCount: number;
+}
+
+export interface SearchMatch {
+  node: GraphNode;
+  score: number;
+  matchedField: string;
+}
 
 export interface LensSubgraph {
   nodes: GraphNode[];
@@ -173,4 +195,290 @@ export function getDataLifecycleSubgraph(
     direction: 'RIGHT',
     activeAnchorId: entityFilterId && targetEntityIds.has(entityFilterId) ? entityFilterId : null,
   };
+}
+
+export function isBoundarySeamNode(node: GraphNode): boolean {
+  return (
+    node.kind === 'seam' ||
+    node.kind === 'db_entity' ||
+    node.kind === 'api_endpoint' ||
+    node.kind === 'external_service' ||
+    (node.contract.envVars?.length ?? 0) > 0
+  );
+}
+
+export function computeBlastRadius(
+  graph: StrataGraph,
+  anchorId: string,
+  hopDepth: HopDepth,
+): BlastRadiusResult | null {
+  const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
+  if (!nodeById.has(anchorId)) return null;
+
+  const maxHops = hopDepth === 'full' ? Number.POSITIVE_INFINITY : hopDepth;
+  const depEdges = graph.edges
+    .filter((e) => FLOW_EDGE_KINDS.has(e.kind) && nodeById.has(e.source) && nodeById.has(e.target))
+    .sort((a, b) => a.id.localeCompare(b.id));
+
+  const outgoingBySource = new Map<string, GraphEdge[]>();
+  const incomingByTarget = new Map<string, GraphEdge[]>();
+  for (const edge of depEdges) {
+    const outList = outgoingBySource.get(edge.source) ?? [];
+    outList.push(edge);
+    outgoingBySource.set(edge.source, outList);
+
+    const inList = incomingByTarget.get(edge.target) ?? [];
+    inList.push(edge);
+    incomingByTarget.set(edge.target, inList);
+  }
+
+  const downstreamIds = new Set<string>();
+  const upstreamIds = new Set<string>();
+  const impactedEdgeIds = new Set<string>();
+
+  // Downstream BFS (anchor -> dependents)
+  const downVisited = new Map<string, number>([[anchorId, 0]]);
+  const downQueue: Array<{ id: string; depth: number }> = [{ id: anchorId, depth: 0 }];
+  while (downQueue.length > 0) {
+    const { id, depth } = downQueue.shift()!;
+    if (depth >= maxHops) continue;
+    for (const edge of outgoingBySource.get(id) ?? []) {
+      impactedEdgeIds.add(edge.id);
+      if (edge.target !== anchorId) {
+        downstreamIds.add(edge.target);
+      }
+      if (!downVisited.has(edge.target)) {
+        downVisited.set(edge.target, depth + 1);
+        downQueue.push({ id: edge.target, depth: depth + 1 });
+      }
+    }
+  }
+
+  // Upstream BFS (callers -> anchor)
+  const upVisited = new Map<string, number>([[anchorId, 0]]);
+  const upQueue: Array<{ id: string; depth: number }> = [{ id: anchorId, depth: 0 }];
+  while (upQueue.length > 0) {
+    const { id, depth } = upQueue.shift()!;
+    if (depth >= maxHops) continue;
+    for (const edge of incomingByTarget.get(id) ?? []) {
+      impactedEdgeIds.add(edge.id);
+      if (edge.source !== anchorId) {
+        upstreamIds.add(edge.source);
+      }
+      if (!upVisited.has(edge.source)) {
+        upVisited.set(edge.source, depth + 1);
+        upQueue.push({ id: edge.source, depth: depth + 1 });
+      }
+    }
+  }
+
+  const allImpactedIds = new Set<string>([anchorId, ...upstreamIds, ...downstreamIds]);
+
+  const impactedCapabilities = new Set<string>();
+  let impactedEndpointCount = 0;
+
+  for (const id of allImpactedIds) {
+    const node = nodeById.get(id);
+    if (!node) continue;
+    if (node.kind === 'api_endpoint') {
+      impactedEndpointCount += 1;
+    }
+    let cur: GraphNode | undefined = node;
+    while (cur) {
+      if (cur.kind === 'capability') {
+        impactedCapabilities.add(cur.id);
+        break;
+      }
+      cur = cur.parentId ? nodeById.get(cur.parentId) : undefined;
+    }
+  }
+
+  return {
+    anchorId,
+    upstreamIds,
+    downstreamIds,
+    allImpactedIds,
+    impactedEdgeIds,
+    impactedCapabilityCount: impactedCapabilities.size,
+    impactedEndpointCount,
+  };
+}
+
+export function getContractsBlastRadiusSubgraph(
+  graph: StrataGraph,
+  selectedNodeId: string | null,
+  hopDepth: HopDepth,
+  isolateImpact: boolean,
+): LensSubgraph {
+  const childCounts = computeChildCounts(graph);
+  const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
+
+  const depEdges = graph.edges
+    .filter((e) => FLOW_EDGE_KINDS.has(e.kind) && nodeById.has(e.source) && nodeById.has(e.target))
+    .sort((a, b) => a.id.localeCompare(b.id));
+
+  if (isolateImpact && selectedNodeId && nodeById.has(selectedNodeId)) {
+    const blast = computeBlastRadius(graph, selectedNodeId, hopDepth);
+    if (blast) {
+      const nodes = Array.from(blast.allImpactedIds)
+        .map((id) => nodeById.get(id)!)
+        .sort((a, b) => a.id.localeCompare(b.id));
+      const edges = depEdges.filter((e) => blast.impactedEdgeIds.has(e.id));
+      return {
+        nodes,
+        edges,
+        childCounts,
+        direction: 'RIGHT',
+        activeAnchorId: selectedNodeId,
+      };
+    }
+  }
+
+  const connectedIds = new Set<string>();
+  for (const edge of depEdges) {
+    connectedIds.add(edge.source);
+    connectedIds.add(edge.target);
+  }
+
+  const candidateNodes = graph.nodes
+    .filter((n) => isBoundarySeamNode(n) || connectedIds.has(n.id))
+    .sort((a, b) => a.id.localeCompare(b.id));
+
+  const nodes =
+    candidateNodes.length > 0
+      ? candidateNodes
+      : graph.nodes.filter((n) => n.kind !== 'system').sort((a, b) => a.id.localeCompare(b.id));
+
+  const visibleIds = new Set(nodes.map((n) => n.id));
+  const edges = depEdges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target));
+
+  return {
+    nodes,
+    edges,
+    childCounts,
+    direction: 'RIGHT',
+    activeAnchorId: selectedNodeId && visibleIds.has(selectedNodeId) ? selectedNodeId : null,
+  };
+}
+
+const NOISE_PROTECTED_KINDS = new Set([
+  'system',
+  'actor',
+  'external_service',
+  'datastore',
+  'container',
+  'seam',
+  'capability',
+  'api_endpoint',
+  'db_entity',
+]);
+
+const NOISE_NAME_RE = /\b(log|logger|logging|dto|types?|util|utils|helper|helpers|constants?|format|formatter|button|icon|badge|spinner|modal|tooltip|primitive)\b/i;
+const NOISE_PATH_RE = /(?:^|\/)(?:utils?|helpers?|logging|logger|dto|types?|primitives?|components\/ui)\//i;
+
+function hasAnySideEffects(node: GraphNode): boolean {
+  const se = node.sideEffects;
+  return (
+    se.readsDb.length > 0 ||
+    se.writesDb.length > 0 ||
+    se.callsExternal.length > 0 ||
+    se.readsEnv.length > 0 ||
+    se.mutatesState.length > 0
+  );
+}
+
+export function isNoiseNode(node: GraphNode): boolean {
+  if (NOISE_PROTECTED_KINDS.has(node.kind)) return false;
+  if (hasAnySideEffects(node)) return false;
+  if (NOISE_NAME_RE.test(node.name)) return true;
+  return node.sourceRefs.some((ref) => NOISE_PATH_RE.test(ref.file));
+}
+
+export function applyNoiseSuppression(
+  nodes: GraphNode[],
+  edges: GraphEdge[],
+  suppressNoise: boolean,
+): { nodes: GraphNode[]; edges: GraphEdge[]; suppressedCount: number } {
+  if (!suppressNoise) {
+    return { nodes, edges, suppressedCount: 0 };
+  }
+  const keptNodes = nodes.filter((n) => !isNoiseNode(n));
+  const keptIds = new Set(keptNodes.map((n) => n.id));
+  const keptEdges = edges.filter((e) => keptIds.has(e.source) && keptIds.has(e.target));
+  return {
+    nodes: keptNodes,
+    edges: keptEdges,
+    suppressedCount: nodes.length - keptNodes.length,
+  };
+}
+
+function fuzzyScore(haystack: string, needle: string): number {
+  const h = haystack.toLowerCase();
+  const n = needle.toLowerCase();
+  if (!n) return 0;
+  if (h === n) return 100;
+  if (h.startsWith(n)) return 85;
+  const idx = h.indexOf(n);
+  if (idx !== -1) return 70 - Math.min(20, idx);
+
+  let hi = 0;
+  let ni = 0;
+  let consecutive = 0;
+  let maxConsecutive = 0;
+  while (hi < h.length && ni < n.length) {
+    if (h[hi] === n[ni]) {
+      ni += 1;
+      consecutive += 1;
+      if (consecutive > maxConsecutive) maxConsecutive = consecutive;
+    } else {
+      consecutive = 0;
+    }
+    hi += 1;
+  }
+  if (ni < n.length) return 0;
+  return 30 + Math.min(25, maxConsecutive * 5);
+}
+
+export function searchNodes(graph: StrataGraph, query: string, limit = 12): SearchMatch[] {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+
+  const matches: SearchMatch[] = [];
+  for (const node of graph.nodes) {
+    const candidates: Array<{ field: string; value: string }> = [
+      { field: 'name', value: node.name },
+      { field: 'kind', value: node.kind },
+      { field: 'id', value: node.id },
+    ];
+    if (node.contract.path) {
+      candidates.push({ field: 'route', value: node.contract.path });
+      if (node.contract.method) {
+        candidates.push({ field: 'route', value: `${node.contract.method} ${node.contract.path}` });
+      }
+    }
+    for (const envVar of node.contract.envVars ?? []) {
+      candidates.push({ field: 'env', value: envVar });
+    }
+    for (const envVar of node.sideEffects.readsEnv) {
+      candidates.push({ field: 'env', value: envVar });
+    }
+
+    let bestScore = 0;
+    let bestField = 'name';
+    for (const candidate of candidates) {
+      const score = fuzzyScore(candidate.value, trimmed);
+      if (score > bestScore) {
+        bestScore = score;
+        bestField = candidate.field;
+      }
+    }
+
+    if (bestScore > 0) {
+      matches.push({ node, score: bestScore, matchedField: bestField });
+    }
+  }
+
+  return matches
+    .sort((a, b) => b.score - a.score || a.node.id.localeCompare(b.node.id))
+    .slice(0, limit);
 }

@@ -2,18 +2,30 @@ import { useEffect, useMemo, useState } from 'react';
 import { ContractCard } from './components/ContractCard';
 import { computeLensLayout, getBreadcrumbs, type LayoutResult } from './layout';
 import {
+  computeBlastRadius,
+  getContractsBlastRadiusSubgraph,
   getDataEntities,
   getDataLifecycleSubgraph,
   getExecutionEntryPoints,
   getExecutionFlowSubgraph,
+  isBoundarySeamNode,
+  searchNodes,
+  type HopDepth,
   type LensId,
 } from './lenses';
-import type { StrataGraph } from './types';
+import type { GraphNode, StrataGraph } from './types';
 
 const LENS_OPTIONS: Array<{ id: LensId; label: string }> = [
   { id: 'architecture', label: 'Architecture' },
   { id: 'execution_flow', label: 'Execution Flow' },
   { id: 'data_lifecycle', label: 'Data Lifecycle' },
+  { id: 'contracts_blast_radius', label: 'Contracts & Blast Radius' },
+];
+
+const HOP_OPTIONS: Array<{ value: HopDepth; label: string }> = [
+  { value: 1, label: '1 Hop' },
+  { value: 2, label: '2 Hops' },
+  { value: 'full', label: 'Full' },
 ];
 
 function edgeStrokeColor(kind: string): string {
@@ -41,6 +53,10 @@ export function App() {
   const [flowAnchorId, setFlowAnchorId] = useState<string | null>(null);
   const [entityFilterId, setEntityFilterId] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [hopDepth, setHopDepth] = useState<HopDepth>(1);
+  const [isolateImpact, setIsolateImpact] = useState<boolean>(false);
+  const [suppressNoise, setSuppressNoise] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [layout, setLayout] = useState<LayoutResult | null>(null);
 
   useEffect(() => {
@@ -78,13 +94,43 @@ export function App() {
       scopeParentId,
       flowAnchorId: effectiveFlowAnchorId,
       entityFilterId,
+      selectedNodeId,
+      hopDepth,
+      isolateImpact,
+      suppressNoise,
     }).then((res) => {
       if (!cancelled) setLayout(res);
     });
     return () => {
       cancelled = true;
     };
-  }, [graph, activeLens, scopeParentId, effectiveFlowAnchorId, entityFilterId]);
+  }, [
+    graph,
+    activeLens,
+    scopeParentId,
+    effectiveFlowAnchorId,
+    entityFilterId,
+    selectedNodeId,
+    hopDepth,
+    isolateImpact,
+    suppressNoise,
+  ]);
+
+  const blastRadius = useMemo(() => {
+    if (!graph || !selectedNodeId) return null;
+    if (activeLens !== 'contracts_blast_radius') return null;
+    return computeBlastRadius(graph, selectedNodeId, hopDepth);
+  }, [graph, selectedNodeId, activeLens, hopDepth]);
+
+  const searchResults = useMemo(() => {
+    if (!graph || !searchQuery.trim()) return [];
+    return searchNodes(graph, searchQuery, 10);
+  }, [graph, searchQuery]);
+
+  const routeDiagnostics = useMemo(() => {
+    if (!graph) return [];
+    return graph.diagnostics.filter((d) => d.severity === 'warning' || d.severity === 'error');
+  }, [graph]);
 
   const breadcrumbs = useMemo(() => (graph ? getBreadcrumbs(graph, scopeParentId) : []), [graph, scopeParentId]);
 
@@ -127,6 +173,31 @@ export function App() {
       }
       if (dataEntities.length > 0) {
         setSelectedNodeId(dataEntities[0].id);
+      }
+    } else if (nextLens === 'contracts_blast_radius') {
+      const sub = getContractsBlastRadiusSubgraph(graph, selectedNodeId, hopDepth, false);
+      if (selectedNodeId && sub.nodes.some((n) => n.id === selectedNodeId)) {
+        return;
+      }
+      if (sub.nodes.length > 0) {
+        setSelectedNodeId(sub.nodes[0].id);
+      }
+    }
+  };
+
+  const handleQuickJump = (node: GraphNode) => {
+    setSearchQuery('');
+    setSelectedNodeId(node.id);
+    if (activeLens === 'architecture') {
+      setScopeParentId(node.parentId);
+    } else if (activeLens === 'execution_flow') {
+      setFlowAnchorId(node.id);
+    } else if (activeLens === 'data_lifecycle') {
+      if (node.kind === 'db_entity' || node.kind === 'datastore') {
+        setEntityFilterId(node.id);
+      } else {
+        setActiveLens('architecture');
+        setScopeParentId(node.parentId);
       }
     }
   };
@@ -232,6 +303,86 @@ export function App() {
               </div>
             </div>
           )}
+
+          {activeLens === 'contracts_blast_radius' && (
+            <div className="lens-controls">
+              <span className="control-label">Depth</span>
+              <div className="hop-group" role="group" aria-label="Blast radius hop depth">
+                {HOP_OPTIONS.map((opt) => (
+                  <button
+                    key={String(opt.value)}
+                    type="button"
+                    className={hopDepth === opt.value ? 'hop-btn active' : 'hop-btn'}
+                    onClick={() => setHopDepth(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className={isolateImpact ? 'toggle-btn active' : 'toggle-btn'}
+                onClick={() => setIsolateImpact((prev) => !prev)}
+                disabled={!selectedNodeId}
+              >
+                {isolateImpact ? 'Showing Isolated Impact' : 'Isolate Impact'}
+              </button>
+              {blastRadius && (
+                <div className="impact-summary">
+                  <span className="impact-pill upstream">↑ {blastRadius.upstreamIds.size} upstream</span>
+                  <span className="impact-pill downstream">↓ {blastRadius.downstreamIds.size} downstream</span>
+                  <span className="impact-pill">
+                    {blastRadius.impactedCapabilityCount} cap · {blastRadius.impactedEndpointCount} ep
+                  </span>
+                </div>
+              )}
+              {routeDiagnostics.length > 0 && (
+                <span className="impact-pill warn" title={routeDiagnostics.map((d) => d.message).join('\n')}>
+                  ⚠ {routeDiagnostics.length} route warning{routeDiagnostics.length === 1 ? '' : 's'}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="topbar-tools">
+          <div className="search-box">
+            <input
+              type="search"
+              className="search-input"
+              placeholder="Jump to node, route, env…"
+              aria-label="Search nodes"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+            {searchResults.length > 0 && (
+              <ul className="search-dropdown" role="listbox" aria-label="Search results">
+                {searchResults.map(({ node, matchedField }) => (
+                  <li key={node.id}>
+                    <button
+                      type="button"
+                      className="search-result-btn"
+                      onClick={() => handleQuickJump(node)}
+                    >
+                      <span className="search-result-name">{node.name}</span>
+                      <span className="search-result-meta">
+                        {node.abstractionLevel} · {node.kind} · {matchedField}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className={suppressNoise ? 'toggle-btn active' : 'toggle-btn'}
+            onClick={() => setSuppressNoise((prev) => !prev)}
+            title="Hide utility, logging, pure DTO, and UI primitive nodes"
+          >
+            {suppressNoise ? 'Noise Hidden' : 'Hide Noise'}
+          </button>
         </div>
       </header>
 
@@ -261,8 +412,12 @@ export function App() {
                 const d = points.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x} ${pt.y}`).join(' ');
                 const mid = points[Math.floor(points.length / 2)];
                 const stroke = edgeStrokeColor(edge.kind);
+                const isDimmedEdge =
+                  activeLens === 'contracts_blast_radius' &&
+                  blastRadius !== null &&
+                  !blastRadius.impactedEdgeIds.has(edge.id);
                 return (
-                  <g key={edge.id} className="edge-group">
+                  <g key={edge.id} className={isDimmedEdge ? 'edge-group dimmed' : 'edge-group'}>
                     <path d={d} fill="none" stroke={stroke} strokeWidth="1.75" markerEnd="url(#arrow)" />
                     {(edge.label || activeLens !== 'architecture') && mid && (
                       <text x={mid.x} y={mid.y - 6} textAnchor="middle" className="edge-label">
@@ -276,11 +431,31 @@ export function App() {
               {layout.nodes.map(({ node, x, y, width, height, childCount }) => {
                 const isSelected = node.id === selectedNodeId;
                 const isAnchor = activeLens === 'execution_flow' && node.id === effectiveFlowAnchorId;
+                const isBlastLens = activeLens === 'contracts_blast_radius';
+                const isUpstream = isBlastLens && blastRadius?.upstreamIds.has(node.id);
+                const isDownstream = isBlastLens && blastRadius?.downstreamIds.has(node.id);
+                const isDimmed =
+                  isBlastLens && blastRadius !== null && !blastRadius.allImpactedIds.has(node.id);
+                const isBoundary = isBlastLens && isBoundarySeamNode(node);
+
+                const classNames = [
+                  'node-group',
+                  `kind-${node.kind}`,
+                  isSelected ? 'selected' : '',
+                  isAnchor ? 'anchor' : '',
+                  isUpstream ? 'blast-upstream' : '',
+                  isDownstream ? 'blast-downstream' : '',
+                  isDimmed ? 'dimmed' : '',
+                  isBoundary ? 'boundary-seam' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ');
+
                 return (
                   <g
                     key={node.id}
                     transform={`translate(${x}, ${y})`}
-                    className={`node-group kind-${node.kind} ${isSelected ? 'selected' : ''} ${isAnchor ? 'anchor' : ''}`}
+                    className={classNames}
                     onClick={() => setSelectedNodeId(node.id)}
                     onDoubleClick={() => {
                       if (activeLens === 'architecture' && childCount > 0) handleDrillDown(node.id);
@@ -301,6 +476,16 @@ export function App() {
                     {isAnchor && (
                       <text x={width - 14} y="24" textAnchor="end" className="node-anchor-badge">
                         ENTRY
+                      </text>
+                    )}
+                    {isUpstream && (
+                      <text x={width - 14} y="24" textAnchor="end" className="node-upstream-badge">
+                        UPSTREAM
+                      </text>
+                    )}
+                    {isDownstream && !isUpstream && (
+                      <text x={width - 14} y="24" textAnchor="end" className="node-downstream-badge">
+                        DOWNSTREAM
                       </text>
                     )}
                   </g>
