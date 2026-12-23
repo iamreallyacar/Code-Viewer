@@ -5,6 +5,7 @@ import { extractPrisma } from './extractors/prisma.js';
 import { extractTypeScript } from './extractors/typescript.js';
 import { extractDotNet } from './extractors/dotnet.js';
 import { extractOpenApi } from './extractors/openapi.js';
+import { enrichRulesAndVerification } from './extractors/rules-and-tests.js';
 import { stitchCrossLanguageSeams } from './stitcher.js';
 import { groupCapabilities } from './grouping.js';
 import { rollupEdges } from './rollup.js';
@@ -52,13 +53,14 @@ export function analyzeRepository(repoPath: string): StrataGraph {
   );
 
   const grouped = groupCapabilities(resolvedRoot, rootId, combinedNodes, stitchedEdges, diagnostics);
-  const rolledEdges = rollupEdges(grouped.nodes, grouped.edges);
+  const enriched = enrichRulesAndVerification(resolvedRoot, rootId, grouped.nodes, grouped.edges);
+  const rolledEdges = rollupEdges(enriched.nodes, enriched.edges);
 
   return normalizeGraph({
     schemaVersion: '1.0.0',
     repoName,
     rootId,
-    nodes: grouped.nodes,
+    nodes: enriched.nodes,
     edges: rolledEdges,
     diagnostics,
   });

@@ -1,13 +1,15 @@
 import { useState } from 'react';
+import type { LinkedTestInfo } from '../lenses';
 import type { GraphNode } from '../types';
 
 interface ContractCardProps {
   node: GraphNode | null;
   childCount: number;
+  linkedTests?: LinkedTestInfo[];
   onDrillDown: (nodeId: string) => void;
 }
 
-export function ContractCard({ node, childCount, onDrillDown }: ContractCardProps) {
+export function ContractCard({ node, childCount, linkedTests = [], onDrillDown }: ContractCardProps) {
   const [showSourceRefs, setShowSourceRefs] = useState(false);
 
   if (!node) {
@@ -118,6 +120,20 @@ export function ContractCard({ node, childCount, onDrillDown }: ContractCardProp
             <span className="metric-val">{node.metrics.testTouchCount}</span>
             <span className="metric-lbl">Test Touches</span>
           </div>
+        </div>
+        <div className="list-block linked-tests-block">
+          <span className="label">Linked Test Files</span>
+          {linkedTests.length === 0 ? (
+            <p className="muted">No linked test files detected.</p>
+          ) : (
+            <div className="chips">
+              {linkedTests.map((t) => (
+                <code key={t.id} className={`chip test-chip test-${t.category}`} title={t.file}>
+                  [{t.category}] {t.name}
+                </code>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 

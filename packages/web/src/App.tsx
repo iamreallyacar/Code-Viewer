@@ -8,6 +8,8 @@ import {
   getDataLifecycleSubgraph,
   getExecutionEntryPoints,
   getExecutionFlowSubgraph,
+  getRuleDensityTier,
+  getVerificationSummary,
   isBoundarySeamNode,
   searchNodes,
   type HopDepth,
@@ -56,6 +58,7 @@ export function App() {
   const [hopDepth, setHopDepth] = useState<HopDepth>(1);
   const [isolateImpact, setIsolateImpact] = useState<boolean>(false);
   const [suppressNoise, setSuppressNoise] = useState<boolean>(false);
+  const [showRulesOverlay, setShowRulesOverlay] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [layout, setLayout] = useState<LayoutResult | null>(null);
 
@@ -143,6 +146,17 @@ export function App() {
     if (!graph || !selectedNodeId) return 0;
     return graph.nodes.filter((n) => n.parentId === selectedNodeId).length;
   }, [graph, selectedNodeId]);
+
+  const selectedVerification = useMemo(() => {
+    if (!graph || !selectedNodeId) return null;
+    return getVerificationSummary(graph, selectedNodeId);
+  }, [graph, selectedNodeId]);
+
+  const overlayActive =
+    showRulesOverlay &&
+    (activeLens === 'architecture' ||
+      activeLens === 'execution_flow' ||
+      activeLens === 'data_lifecycle');
 
   const handleDrillDown = (nodeId: string) => {
     setActiveLens('architecture');
@@ -377,6 +391,15 @@ export function App() {
 
           <button
             type="button"
+            className={showRulesOverlay ? 'toggle-btn active' : 'toggle-btn'}
+            onClick={() => setShowRulesOverlay((prev) => !prev)}
+            title="Toggle Rules & Verification heatmap overlay (branch complexity + static test linkage)"
+          >
+            {showRulesOverlay ? 'Rules & Tests: ON' : 'Rules & Tests'}
+          </button>
+
+          <button
+            type="button"
             className={suppressNoise ? 'toggle-btn active' : 'toggle-btn'}
             onClick={() => setSuppressNoise((prev) => !prev)}
             title="Hide utility, logging, pure DTO, and UI primitive nodes"
@@ -437,6 +460,8 @@ export function App() {
                 const isDimmed =
                   isBlastLens && blastRadius !== null && !blastRadius.allImpactedIds.has(node.id);
                 const isBoundary = isBlastLens && isBoundarySeamNode(node);
+                const ruleTier = overlayActive ? getRuleDensityTier(node.metrics.branchDensity) : null;
+                const verification = overlayActive && graph ? getVerificationSummary(graph, node.id) : null;
 
                 const classNames = [
                   'node-group',
@@ -447,6 +472,8 @@ export function App() {
                   isDownstream ? 'blast-downstream' : '',
                   isDimmed ? 'dimmed' : '',
                   isBoundary ? 'boundary-seam' : '',
+                  ruleTier ? `overlay-rule-${ruleTier}` : '',
+                  verification ? `overlay-verif-${verification.badge}` : '',
                 ]
                   .filter(Boolean)
                   .join(' ');
@@ -488,6 +515,16 @@ export function App() {
                         DOWNSTREAM
                       </text>
                     )}
+                    {overlayActive && verification && (
+                      <text
+                        x={width - 14}
+                        y={height - 10}
+                        textAnchor="end"
+                        className={`node-verif-badge verif-${verification.badge}`}
+                      >
+                        B:{node.metrics.branchDensity} · {verification.badge.toUpperCase()}
+                      </text>
+                    )}
                   </g>
                 );
               })}
@@ -495,7 +532,12 @@ export function App() {
           )}
         </section>
 
-        <ContractCard node={selectedNode} childCount={selectedChildCount} onDrillDown={handleDrillDown} />
+        <ContractCard
+          node={selectedNode}
+          childCount={selectedChildCount}
+          linkedTests={selectedVerification?.linkedTests ?? []}
+          onDrillDown={handleDrillDown}
+        />
       </main>
     </div>
   );

@@ -26,6 +26,8 @@ function kindVerb(kind: EdgeKind): string {
       return 'Calls';
     case 'CALLS_INTERNAL':
       return 'Uses';
+    case 'TESTS':
+      return 'Tests';
     default:
       return kind;
   }

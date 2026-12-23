@@ -24,6 +24,21 @@ export interface SearchMatch {
   matchedField: string;
 }
 
+export type RuleDensityTier = 'low' | 'medium' | 'high';
+export type VerificationBadge = 'untested' | 'unit' | 'integration' | 'e2e';
+
+export interface LinkedTestInfo {
+  id: string;
+  name: string;
+  file: string;
+  category: 'unit' | 'integration' | 'e2e';
+}
+
+export interface VerificationSummary {
+  badge: VerificationBadge;
+  linkedTests: LinkedTestInfo[];
+}
+
 export interface LensSubgraph {
   nodes: GraphNode[];
   edges: GraphEdge[];
@@ -481,4 +496,79 @@ export function searchNodes(graph: StrataGraph, query: string, limit = 12): Sear
   return matches
     .sort((a, b) => b.score - a.score || a.node.id.localeCompare(b.node.id))
     .slice(0, limit);
+}
+
+export function getRuleDensityTier(branchDensity: number): RuleDensityTier {
+  if (branchDensity >= 8) return 'high';
+  if (branchDensity >= 3) return 'medium';
+  return 'low';
+}
+
+const VERIFICATION_RANK: Record<VerificationBadge, number> = {
+  untested: 0,
+  unit: 1,
+  integration: 2,
+  e2e: 3,
+};
+
+function parseTestCategory(edgeLabel?: string, protocol?: string): 'unit' | 'integration' | 'e2e' {
+  const raw = (edgeLabel ?? protocol ?? '').toLowerCase();
+  if (raw.includes('e2e')) return 'e2e';
+  if (raw.includes('integration')) return 'integration';
+  return 'unit';
+}
+
+export function getVerificationSummary(graph: StrataGraph, nodeId: string): VerificationSummary {
+  const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
+  const targetNode = nodeById.get(nodeId);
+  if (!targetNode) {
+    return { badge: 'untested', linkedTests: [] };
+  }
+
+  // Collect nodeId and all its descendants so L1-L3 nodes surface tests covering their children
+  const scopeIds = new Set<string>([nodeId]);
+  let added = true;
+  while (added) {
+    added = false;
+    for (const n of graph.nodes) {
+      if (n.parentId && scopeIds.has(n.parentId) && !scopeIds.has(n.id)) {
+        scopeIds.add(n.id);
+        added = true;
+      }
+    }
+  }
+
+  const linkedById = new Map<string, LinkedTestInfo>();
+  let bestBadge: VerificationBadge = 'untested';
+
+  for (const edge of graph.edges) {
+    if (edge.kind !== 'TESTS') continue;
+    if (!scopeIds.has(edge.target)) continue;
+    const testNode = nodeById.get(edge.source);
+    if (!testNode || testNode.kind === 'container') continue;
+
+    const category = parseTestCategory(edge.label, testNode.contract.protocol);
+    if (VERIFICATION_RANK[category] > VERIFICATION_RANK[bestBadge]) {
+      bestBadge = category;
+    }
+
+    if (!linkedById.has(testNode.id)) {
+      linkedById.set(testNode.id, {
+        id: testNode.id,
+        name: testNode.name,
+        file: testNode.sourceRefs[0]?.file ?? testNode.name,
+        category,
+      });
+    }
+  }
+
+  if (bestBadge === 'untested' && targetNode.metrics.testTouchCount > 0) {
+    bestBadge = 'unit';
+  }
+
+  const linkedTests = Array.from(linkedById.values()).sort((a, b) =>
+    a.file.localeCompare(b.file),
+  );
+
+  return { badge: bestBadge, linkedTests };
 }

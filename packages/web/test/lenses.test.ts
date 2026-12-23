@@ -8,6 +8,8 @@ import {
   getDataLifecycleSubgraph,
   getExecutionEntryPoints,
   getExecutionFlowSubgraph,
+  getRuleDensityTier,
+  getVerificationSummary,
   isNoiseNode,
   searchNodes,
 } from '../src/lenses';
@@ -256,5 +258,68 @@ describe('Contracts & Blast Radius, Search, and Noise Suppression', () => {
     expect(filtered.suppressedCount).toBe(1);
     expect(filtered.nodes.some((n) => n.id === 'l4:svc:logger')).toBe(false);
     expect(filtered.edges.some((e) => e.id === 'e8')).toBe(false);
+  });
+});
+
+describe('Slice 5: Rules & Verification Overlay helpers', () => {
+  it('classifies branchDensity into low, medium, and high rule-density tiers', () => {
+    expect(getRuleDensityTier(0)).toBe('low');
+    expect(getRuleDensityTier(2)).toBe('low');
+    expect(getRuleDensityTier(3)).toBe('medium');
+    expect(getRuleDensityTier(7)).toBe('medium');
+    expect(getRuleDensityTier(8)).toBe('high');
+    expect(getRuleDensityTier(15)).toBe('high');
+  });
+
+  it('resolves verification badges and linked test files for direct and rolled-up ancestor nodes', () => {
+    const graphWithTests: StrataGraph = {
+      ...fullStackGraph,
+      nodes: [
+        ...fullStackGraph.nodes,
+        makeNode('l3:cap:checkout', 'Checkout', 'L3', 'capability', 'l1:system:root'),
+        {
+          id: 'l4:test:payment',
+          name: 'payment.test.ts',
+          abstractionLevel: 'L4',
+          kind: 'seam',
+          parentId: 'l2:container:test-suite',
+          contract: { protocol: 'test:unit' },
+          sideEffects: { readsDb: [], writesDb: [], callsExternal: [], readsEnv: [], mutatesState: [] },
+          metrics: { fanIn: 0, fanOut: 1, branchDensity: 0, testTouchCount: 0 },
+          sourceRefs: [{ file: 'tests/payment.test.ts', startLine: 1, endLine: 20 }],
+        },
+        {
+          id: 'l4:test:checkout-e2e',
+          name: 'checkout.spec.ts',
+          abstractionLevel: 'L4',
+          kind: 'seam',
+          parentId: 'l2:container:test-suite',
+          contract: { protocol: 'test:e2e' },
+          sideEffects: { readsDb: [], writesDb: [], callsExternal: [], readsEnv: [], mutatesState: [] },
+          metrics: { fanIn: 0, fanOut: 1, branchDensity: 0, testTouchCount: 0 },
+          sourceRefs: [{ file: 'e2e/checkout.spec.ts', startLine: 1, endLine: 30 }],
+        },
+      ],
+      edges: [
+        ...fullStackGraph.edges,
+        { id: 'et1', source: 'l4:test:payment', target: 'l4:svc:payment', kind: 'TESTS', label: 'unit' },
+        { id: 'et2', source: 'l4:test:checkout-e2e', target: 'l4:api:checkout', kind: 'TESTS', label: 'e2e' },
+      ],
+    };
+
+    const paymentVerif = getVerificationSummary(graphWithTests, 'l4:svc:payment');
+    expect(paymentVerif.badge).toBe('unit');
+    expect(paymentVerif.linkedTests.map((t) => t.file)).toEqual(['tests/payment.test.ts']);
+
+    const checkoutCapVerif = getVerificationSummary(graphWithTests, 'l3:cap:checkout');
+    expect(checkoutCapVerif.badge).toBe('e2e');
+    expect(checkoutCapVerif.linkedTests.map((t) => t.file)).toEqual([
+      'e2e/checkout.spec.ts',
+      'tests/payment.test.ts',
+    ]);
+
+    const untestedVerif = getVerificationSummary(graphWithTests, 'l4:api:products');
+    expect(untestedVerif.badge).toBe('untested');
+    expect(untestedVerif.linkedTests).toEqual([]);
   });
 });

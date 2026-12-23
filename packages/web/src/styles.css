@@ -553,3 +553,62 @@ body {
   font-size: 9px;
   font-weight: 700;
 }
+
+/* Slice 5: Rules & Verification Heatmap Overlay */
+.node-group.overlay-rule-low .node-rect {
+  fill: #162033;
+  stroke: #475569;
+}
+
+.node-group.overlay-rule-medium .node-rect {
+  fill: #2d2412;
+  stroke: #f59e0b;
+  stroke-width: 2;
+}
+
+.node-group.overlay-rule-high .node-rect {
+  fill: #35151a;
+  stroke: #f43f5e;
+  stroke-width: 2.5;
+}
+
+.node-verif-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.node-verif-badge.verif-e2e {
+  fill: #34d399;
+}
+
+.node-verif-badge.verif-integration {
+  fill: #38bdf8;
+}
+
+.node-verif-badge.verif-unit {
+  fill: #a7f3d0;
+}
+
+.node-verif-badge.verif-untested {
+  fill: #fb7185;
+}
+
+.linked-tests-block {
+  margin-top: 12px;
+}
+
+.test-chip.test-e2e {
+  border-color: rgba(52, 211, 153, 0.5);
+  color: #6ee7b7;
+}
+
+.test-chip.test-integration {
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+}
+
+.test-chip.test-unit {
+  border-color: rgba(167, 243, 208, 0.4);
+  color: #a7f3d0;
+}
