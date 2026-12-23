@@ -1,0 +1,24 @@
+{
+  "name": "@strata/analyzer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "strata": "./dist/cli.js"
+  },
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "analyze": "node dist/cli.js analyze"
+  },
+  "dependencies": {
+    "yaml": "^2.7.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0"
+  }
+}

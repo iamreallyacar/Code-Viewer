@@ -148,7 +148,7 @@ v1 is considered complete when all of the following pass automatically or via re
 
 ## 11. v1 Delivery Slices
 
-- [ ] **Slice 0 — Walking Skeleton (CLI + IR + Viewer Shell):** Monorepo setup (`packages/analyzer`, `packages/web`), `./play` & `./verify` scripts, deterministic `strata.graph.json` schema/serializer, basic infra extractor (`docker-compose.yml`, `.env.example`, `package.json`), and React + ELK viewer with L1→L2 drill-down, breadcrumbs, and a basic Semantic Contract Card.
+- [x] **Slice 0 — Walking Skeleton (CLI + IR + Viewer Shell):** Monorepo setup (`packages/analyzer`, `packages/web`), `./play` & `./verify` scripts, deterministic `strata.graph.json` schema/serializer, basic infra extractor (`docker-compose.yml`, `.env.example`, `package.json`), and React + ELK viewer with L1→L2 drill-down, breadcrumbs, and a basic Semantic Contract Card.
 - [ ] **Slice 1 — TypeScript / Next.js / Prisma Extractor (`../E-Commerce`):** Extract Next.js routes, API handlers, client/server actions, fetch calls, external SDKs (Stripe), and `schema.prisma` reads/writes; add anchor-based L3 capability grouping and deterministic edge rollup (L4 → L1).
 - [ ] **Slice 2 — .NET / ASP.NET Core / EF Core + OpenAPI Stitcher (`../Scheduling`):** Extract `*.csproj`/`*.slnx`, controllers/Minimal APIs, DI services, EF Core `DbContext`/`DbSet<T>`, and OpenAPI 3.x specs; stitch frontend HTTP calls to backend routes and surface unmatched/orphaned route diagnostics.
 - [ ] **Slice 3 — Execution Flow & Data Lifecycle Lenses:** Add the left-to-right Execution Flow lens (anchored on any selected entry point), the entity-centric Data Lifecycle lens, and the top lens switcher preserving selection where applicable.

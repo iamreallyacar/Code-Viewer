@@ -2,10 +2,10 @@
 
 ## Project
 - **What:** Strata (`Code-Viewer`) — a pure static-analysis codebase cartographer that parses source ASTs, schemas, configs, and OpenAPI contracts into a deterministic multi-level, multi-perspective architecture graph (`strata.graph.json`), viewed in a local React + TypeScript canvas (`packages/analyzer` CLI + `packages/web` viewer).
-- **Play:** `TBD (set during Walking Skeleton, e.g. ./play)`
-- **Verify:** `TBD (set during Walking Skeleton, e.g. ./verify)`
-- **Diagrams:** `TBD (set during Walking Skeleton)`
-- **X-Ray:** `TBD (set during Walking Skeleton, e.g. ./xray)`
+- **Play:** `./play` (optional target repo path: `./play ../E-Commerce`)
+- **Verify:** `./verify`
+- **Diagrams:** `./xray`
+- **X-Ray:** `./xray`
 - **Layout:** `README.md` (overview), `REQUIREMENTS.md` (v1 spec & checklist), `packages/analyzer` (planned CLI & static extractors), `packages/web` (planned interactive graph viewer), `DIAGRAMS/architecture.md` (planned generated diagram).
 
 ## Engineering Rules

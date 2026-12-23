@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TARGET_REPO="${1:-$ROOT_DIR}"
+
+cd "$ROOT_DIR"
+npm run build --workspace=@strata/analyzer
+node packages/analyzer/dist/cli.js analyze "$TARGET_REPO" --out packages/web/public/strata.graph.json
+exec npm run dev --workspace=@strata/web

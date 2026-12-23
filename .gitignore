@@ -1,0 +1,6 @@
+node_modules/
+dist/
+strata.graph.json
+packages/web/public/strata.graph.json
+.DS_Store
+*.log

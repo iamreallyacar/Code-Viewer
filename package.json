@@ -1,0 +1,18 @@
+{
+  "name": "strata",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@strata/analyzer && npm run build --workspace=@strata/web",
+    "typecheck": "npm run typecheck --workspace=@strata/analyzer && npm run typecheck --workspace=@strata/web",
+    "test": "npm run test --workspace=@strata/analyzer && npm run test --workspace=@strata/web",
+    "analyze": "npm run analyze --workspace=@strata/analyzer --"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.2"
+  }
+}
