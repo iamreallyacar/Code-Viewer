@@ -1,4 +1,9 @@
 import ELK, { type ElkNode } from 'elkjs/lib/elk.bundled.js';
+import {
+  getDataLifecycleSubgraph,
+  getExecutionFlowSubgraph,
+  type LensId,
+} from './lenses';
 import type { GraphEdge, GraphNode, StrataGraph } from './types';
 
 export interface PositionedNode {
@@ -20,6 +25,13 @@ export interface LayoutResult {
   height: number;
   nodes: PositionedNode[];
   edges: PositionedEdge[];
+}
+
+export interface LensLayoutOptions {
+  lens: LensId;
+  scopeParentId: string | null;
+  flowAnchorId?: string | null;
+  entityFilterId?: string | null;
 }
 
 const NODE_WIDTH = 220;
@@ -66,11 +78,12 @@ export function getBreadcrumbs(graph: StrataGraph, scopeParentId: string | null)
   return crumbs;
 }
 
-export async function computeDeterministicLayout(
-  graph: StrataGraph,
-  scopeParentId: string | null,
+async function layoutSubgraph(
+  nodes: GraphNode[],
+  edges: GraphEdge[],
+  childCounts: Map<string, number>,
+  direction: 'DOWN' | 'RIGHT',
 ): Promise<LayoutResult> {
-  const { nodes, edges, childCounts } = getVisibleScope(graph, scopeParentId);
   if (nodes.length === 0) {
     return { width: 800, height: 500, nodes: [], edges: [] };
   }
@@ -80,7 +93,7 @@ export async function computeDeterministicLayout(
     id: 'root',
     layoutOptions: {
       'elk.algorithm': 'layered',
-      'elk.direction': 'DOWN',
+      'elk.direction': direction,
       'elk.spacing.nodeNode': '40',
       'elk.layered.spacing.nodeNodeBetweenLayers': '64',
       'elk.padding': '[top=40,left=40,bottom=40,right=40]',
@@ -131,4 +144,29 @@ export async function computeDeterministicLayout(
     nodes: positionedNodes,
     edges: positionedEdges,
   };
+}
+
+export async function computeLensLayout(
+  graph: StrataGraph,
+  options: LensLayoutOptions,
+): Promise<LayoutResult> {
+  if (options.lens === 'execution_flow') {
+    const sub = getExecutionFlowSubgraph(graph, options.flowAnchorId ?? null);
+    return layoutSubgraph(sub.nodes, sub.edges, sub.childCounts, sub.direction);
+  }
+
+  if (options.lens === 'data_lifecycle') {
+    const sub = getDataLifecycleSubgraph(graph, options.entityFilterId ?? null);
+    return layoutSubgraph(sub.nodes, sub.edges, sub.childCounts, sub.direction);
+  }
+
+  const { nodes, edges, childCounts } = getVisibleScope(graph, options.scopeParentId);
+  return layoutSubgraph(nodes, edges, childCounts, 'DOWN');
+}
+
+export async function computeDeterministicLayout(
+  graph: StrataGraph,
+  scopeParentId: string | null,
+): Promise<LayoutResult> {
+  return computeLensLayout(graph, { lens: 'architecture', scopeParentId });
 }

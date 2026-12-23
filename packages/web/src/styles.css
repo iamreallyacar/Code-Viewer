@@ -28,10 +28,95 @@ body {
 .topbar {
   display: flex;
   align-items: center;
-  gap: 20px;
+  flex-wrap: wrap;
+  gap: 16px;
   padding: 12px 20px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
+}
+
+.lens-switcher {
+  display: inline-flex;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 3px;
+  gap: 2px;
+}
+
+.lens-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 0.84rem;
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: 6px;
+}
+
+.lens-btn:hover {
+  color: var(--text);
+}
+
+.lens-btn.active {
+  background: rgba(56, 189, 248, 0.18);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.topbar-context {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 240px;
+}
+
+.lens-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.control-label {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.control-select {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 0.85rem;
+}
+
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: 6px;
+  font-size: 0.78rem;
+}
+
+.legend-item::before {
+  content: '● ';
+}
+
+.legend-item.reads {
+  color: #38bdf8;
+}
+
+.legend-item.writes {
+  color: #f59e0b;
+}
+
+.legend-item.mutates {
+  color: #c084fc;
 }
 
 .brand {
@@ -134,6 +219,29 @@ body {
 
 .node-group.kind-actor .node-rect {
   stroke: #34d399;
+}
+
+.node-group.kind-db_entity .node-rect {
+  stroke: #a78bfa;
+}
+
+.node-group.kind-ui_route .node-rect {
+  stroke: #38bdf8;
+}
+
+.node-group.kind-api_endpoint .node-rect {
+  stroke: #22d3ee;
+}
+
+.node-group.anchor .node-rect {
+  stroke-dasharray: 4 2;
+}
+
+.node-anchor-badge {
+  fill: #22d3ee;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
 }
 
 .node-kind {
