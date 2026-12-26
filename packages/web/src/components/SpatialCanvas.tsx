@@ -21,7 +21,7 @@ interface SpatialCanvasProps {
   lighting: LightingState;
   selectedNodeId: string | null;
   zoom: number;
-  onZoomChange: (nextZoom: number) => void;
+  onZoomChange: (nextZoom: number | ((prev: number) => number)) => void;
   onSelectNode: (nodeId: string | null) => void;
   suppressNoise: boolean;
   overlayActive: boolean;
@@ -221,15 +221,17 @@ export function SpatialCanvas({
     );
   }, [graph.edges, lighting.edges, hiddenNodeIds, animatedPositions]);
 
-  const handleWheel = useCallback(
-    (e: React.WheelEvent<SVGSVGElement>) => {
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const factor = e.deltaY < 0 ? 1.12 : 0.89;
-      const next = Math.min(3.5, Math.max(0.15, Math.round(zoom * factor * 100) / 100));
-      onZoomChange(next);
-    },
-    [zoom, onZoomChange],
-  );
+      onZoomChange((prev) => Math.min(3.5, Math.max(0.15, Math.round(prev * factor * 100) / 100)));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [onZoomChange]);
 
   const handleBackgroundPointerDown = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
@@ -271,6 +273,11 @@ export function SpatialCanvas({
     panStartRef.current = null;
   }, [isPanning, onSelectNode]);
 
+  const handlePointerCancel = useCallback(() => {
+    setIsPanning(false);
+    panStartRef.current = null;
+  }, []);
+
   const containerIdsWithHull = useMemo(() => new Set(hulls.map((h) => h.nodeId)), [hulls]);
 
   return (
@@ -279,10 +286,10 @@ export function SpatialCanvas({
         ref={svgRef}
         className={`spatial-svg ${isPanning ? 'panning' : ''}`}
         viewBox="-600 -420 1200 840"
-        onWheel={handleWheel}
         onPointerDown={handleBackgroundPointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
       >
         <defs>
           <marker

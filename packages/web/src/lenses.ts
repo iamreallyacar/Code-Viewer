@@ -1,5 +1,9 @@
 import type { GraphEdge, GraphNode, StrataGraph } from './types';
 
+export function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export type LensId =
   | 'architecture'
   | 'execution_flow'
@@ -58,7 +62,7 @@ const EXECUTION_FLOW_TRAVERSAL_KINDS = new Set([
   'MUTATES_STATE',
 ]);
 
-const FLOW_EDGE_KINDS = new Set([
+export const FLOW_EDGE_KINDS = new Set([
   'CALLS_HTTP',
   'CALLS_INTERNAL',
   'CALLS_EXTERNAL',
@@ -103,7 +107,7 @@ export function getExecutionEntryPoints(graph: StrataGraph): GraphNode[] {
     const aHas = (outgoingFlowCount.get(a.id) ?? 0) > 0 ? 1 : 0;
     const bHas = (outgoingFlowCount.get(b.id) ?? 0) > 0 ? 1 : 0;
     if (aHas !== bHas) return bHas - aHas;
-    return a.id.localeCompare(b.id);
+    return compareCodeUnits(a.id, b.id);
   };
 
   const primary = graph.nodes.filter(isRealEntryPoint).sort(byFlowThenId);
@@ -120,7 +124,7 @@ export function getExecutionEntryPoints(graph: StrataGraph): GraphNode[] {
 export function getDataEntities(graph: StrataGraph): GraphNode[] {
   const entities = graph.nodes
     .filter((n) => n.kind === 'db_entity')
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => compareCodeUnits(a.id, b.id));
 
   if (entities.length > 0) {
     return entities;
@@ -128,7 +132,7 @@ export function getDataEntities(graph: StrataGraph): GraphNode[] {
 
   return graph.nodes
     .filter((n) => n.kind === 'datastore')
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => compareCodeUnits(a.id, b.id));
 }
 
 export function getExecutionFlowSubgraph(
@@ -152,7 +156,7 @@ export function getExecutionFlowSubgraph(
 
   const flowEdges = graph.edges
     .filter((e) => EXECUTION_FLOW_TRAVERSAL_KINDS.has(e.kind))
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => compareCodeUnits(a.id, b.id));
 
   const outgoingBySource = new Map<string, GraphEdge[]>();
   for (const edge of flowEdges) {
@@ -180,9 +184,9 @@ export function getExecutionFlowSubgraph(
 
   const nodes = Array.from(visitedNodes)
     .map((id) => nodeById.get(id)!)
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => compareCodeUnits(a.id, b.id));
 
-  const edges = Array.from(collectedEdges.values()).sort((a, b) => a.id.localeCompare(b.id));
+  const edges = Array.from(collectedEdges.values()).sort((a, b) => compareCodeUnits(a.id, b.id));
 
   return {
     nodes,
@@ -218,7 +222,7 @@ export function getDataLifecycleSubgraph(
         targetEntityIds.has(e.target) &&
         nodeById.has(e.source),
     )
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => compareCodeUnits(a.id, b.id));
 
   const visibleNodeIds = new Set<string>(targetEntityIds);
   for (const edge of lifecycleEdges) {
@@ -227,7 +231,7 @@ export function getDataLifecycleSubgraph(
 
   const nodes = Array.from(visibleNodeIds)
     .map((id) => nodeById.get(id)!)
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => compareCodeUnits(a.id, b.id));
 
   return {
     nodes,
@@ -259,7 +263,7 @@ export function computeBlastRadius(
   const maxHops = hopDepth === 'full' ? Number.POSITIVE_INFINITY : hopDepth;
   const depEdges = graph.edges
     .filter((e) => FLOW_EDGE_KINDS.has(e.kind) && nodeById.has(e.source) && nodeById.has(e.target))
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => compareCodeUnits(a.id, b.id));
 
   const outgoingBySource = new Map<string, GraphEdge[]>();
   const incomingByTarget = new Map<string, GraphEdge[]>();
@@ -356,14 +360,14 @@ export function getContractsBlastRadiusSubgraph(
 
   const depEdges = graph.edges
     .filter((e) => FLOW_EDGE_KINDS.has(e.kind) && nodeById.has(e.source) && nodeById.has(e.target))
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => compareCodeUnits(a.id, b.id));
 
   if (isolateImpact && selectedNodeId && nodeById.has(selectedNodeId)) {
     const blast = computeBlastRadius(graph, selectedNodeId, hopDepth);
     if (blast) {
       const nodes = Array.from(blast.allImpactedIds)
         .map((id) => nodeById.get(id)!)
-        .sort((a, b) => a.id.localeCompare(b.id));
+        .sort((a, b) => compareCodeUnits(a.id, b.id));
       const edges = depEdges.filter((e) => blast.impactedEdgeIds.has(e.id));
       return {
         nodes,
@@ -383,12 +387,12 @@ export function getContractsBlastRadiusSubgraph(
 
   const candidateNodes = graph.nodes
     .filter((n) => isBoundarySeamNode(n) || connectedIds.has(n.id))
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => compareCodeUnits(a.id, b.id));
 
   const nodes =
     candidateNodes.length > 0
       ? candidateNodes
-      : graph.nodes.filter((n) => n.kind !== 'system').sort((a, b) => a.id.localeCompare(b.id));
+      : graph.nodes.filter((n) => n.kind !== 'system').sort((a, b) => compareCodeUnits(a.id, b.id));
 
   const visibleIds = new Set(nodes.map((n) => n.id));
   const edges = depEdges.filter((e) => visibleIds.has(e.source) && visibleIds.has(e.target));
@@ -593,7 +597,7 @@ export function getVerificationSummary(graph: StrataGraph, nodeId: string): Veri
   }
 
   const linkedTests = Array.from(linkedById.values()).sort((a, b) =>
-    a.file.localeCompare(b.file),
+    compareCodeUnits(a.file, b.file),
   );
 
   return { badge: bestBadge, linkedTests };
@@ -646,7 +650,7 @@ export function computeAllVerificationSummaries(
           bestBadge = info.category;
         }
       }
-      linkedTests.sort((a, b) => a.file.localeCompare(b.file));
+      linkedTests.sort((a, b) => compareCodeUnits(a.file, b.file));
     }
     if (bestBadge === 'untested' && node.metrics.testTouchCount > 0) {
       bestBadge = 'unit';

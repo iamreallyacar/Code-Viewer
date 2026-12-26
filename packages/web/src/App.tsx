@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ContractCard } from './components/ContractCard';
 import { SpatialCanvas } from './components/SpatialCanvas';
 import {
@@ -66,7 +66,8 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   useEffect(() => {
-    fetch('/strata.graph.json')
+    const controller = new AbortController();
+    fetch('/strata.graph.json', { signal: controller.signal })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json() as Promise<unknown>;
@@ -76,22 +77,14 @@ export function App() {
           throw new Error('Invalid strata.graph.json schema');
         }
         setGraph(data);
-        const initialLayout = computePerspectiveLayout(data, {
-          lens: 'architecture',
-          mode: 'territories',
-          selectedNodeId: null,
-          flowAnchorId: null,
-          entityFilterId: null,
-          hopDepth: 1,
-          isolateImpact: false,
-        });
-        setZoom(computeFitZoom(initialLayout.bounds));
       })
       .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         setError(
           `Could not load /strata.graph.json (${err instanceof Error ? err.message : String(err)}). Run ./play to analyze a repository.`,
         );
       });
+    return () => controller.abort();
   }, []);
 
   const entryPoints = useMemo(() => (graph ? getExecutionEntryPoints(graph) : []), [graph]);
@@ -110,14 +103,10 @@ export function App() {
       activeLens === 'execution_flow' ||
       activeLens === 'data_lifecycle');
 
-  useEffect(() => {
-    if (!selectedNodeId && isolateImpact) {
-      setIsolateImpact(false);
-    }
-  }, [selectedNodeId, isolateImpact]);
+  const effectiveIsolateImpact = Boolean(selectedNodeId && isolateImpact);
 
   const layoutSelectedId = activeLens === 'contracts_blast_radius' ? selectedNodeId : null;
-  const layoutIsolate = activeLens === 'contracts_blast_radius' ? isolateImpact : false;
+  const layoutIsolate = activeLens === 'contracts_blast_radius' ? effectiveIsolateImpact : false;
 
   const spatialLayout = useMemo(() => {
     if (!graph) return null;
@@ -132,6 +121,14 @@ export function App() {
     });
   }, [graph, activeLens, spatialMode, layoutSelectedId, effectiveFlowAnchorId, entityFilterId, hopDepth, layoutIsolate]);
 
+  const didInitialFitRef = useRef(false);
+  useEffect(() => {
+    if (spatialLayout && !didInitialFitRef.current) {
+      didInitialFitRef.current = true;
+      setZoom(computeFitZoom(spatialLayout.bounds));
+    }
+  }, [spatialLayout]);
+
   const lighting = useMemo(() => {
     if (!graph) return null;
     return computeLightingState(graph, {
@@ -141,7 +138,7 @@ export function App() {
       flowAnchorId: effectiveFlowAnchorId,
       entityFilterId,
       hopDepth,
-      isolateImpact,
+      isolateImpact: effectiveIsolateImpact,
       overlayActive,
     });
   }, [
@@ -152,7 +149,7 @@ export function App() {
     effectiveFlowAnchorId,
     entityFilterId,
     hopDepth,
-    isolateImpact,
+    effectiveIsolateImpact,
     overlayActive,
   ]);
 

@@ -7,6 +7,7 @@ import {
   type GraphEdge,
   type GraphNode,
 } from './ir.js';
+import { compareCodeUnits, slugify as baseSlugify } from './utils.js';
 
 interface CapabilityOverride {
   name?: string;
@@ -18,10 +19,7 @@ interface StrataConfig {
 }
 
 function slugify(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'shared';
+  return baseSlugify(value, 'shared');
 }
 
 function titleCase(slug: string): string {
@@ -131,7 +129,40 @@ export function groupCapabilities(
     }
   }
 
-  // 3. Secondary anchor + Shared Kernel detection (referenced by 3+ distinct capabilities)
+  // 3. Secondary anchor via bounded fixed-point propagation (order-independent) + Shared Kernel detection
+  const maxPasses = Math.max(1, groupableL4.length);
+  for (let pass = 0; pass < maxPasses; pass++) {
+    let changed = false;
+    for (const node of groupableL4) {
+      if (assignedCap.has(node.id)) continue;
+      const callers = incomingCallers.get(node.id);
+      if (callers && callers.size > 0) {
+        const callerCaps = new Set<string>();
+        for (const cId of callers) {
+          const cap = assignedCap.get(cId);
+          if (cap && cap !== 'shared' && cap !== 'shared-kernel') {
+            callerCaps.add(cap);
+          }
+        }
+        if (callerCaps.size >= 3) {
+          assignedCap.set(node.id, 'shared-kernel');
+          capDisplayName.set('shared-kernel', 'Shared Kernel');
+          changed = true;
+          continue;
+        }
+        if (callerCaps.size > 0) {
+          const sortedCaps = Array.from(callerCaps).sort(compareCodeUnits);
+          assignedCap.set(node.id, sortedCaps[0]!);
+          changed = true;
+          continue;
+        }
+      }
+    }
+    if (!changed) break;
+  }
+
+  // Final pass: promote already-anchored nodes referenced by 3+ distinct capabilities to Shared Kernel,
+  // and assign remaining unanchored nodes by primary entity touch or 'shared'.
   for (const node of groupableL4) {
     const callers = incomingCallers.get(node.id);
     if (callers && callers.size > 0) {
@@ -147,11 +178,6 @@ export function groupCapabilities(
         capDisplayName.set('shared-kernel', 'Shared Kernel');
         continue;
       }
-      if (!assignedCap.has(node.id) && callerCaps.size > 0) {
-        const sortedCaps = Array.from(callerCaps).sort((a, b) => a.localeCompare(b));
-        assignedCap.set(node.id, sortedCaps[0]!);
-        continue;
-      }
     }
 
     if (!assignedCap.has(node.id)) {
@@ -165,8 +191,9 @@ export function groupCapabilities(
     }
   }
 
-  // 4. Create L3 capability nodes and re-parent L4 nodes
+  // 4. Create L3 capability nodes and re-parent L4 nodes without mutating inputs
   const capMembers = new Map<string, GraphNode[]>();
+  const reParentMap = new Map<string, string>();
   for (const node of groupableL4) {
     const capKey = assignedCap.get(node.id) ?? 'shared';
     const list = capMembers.get(capKey) ?? [];
@@ -174,14 +201,14 @@ export function groupCapabilities(
     capMembers.set(capKey, list);
   }
 
-  const outNodes: GraphNode[] = [...nodes];
+  const outNodes: GraphNode[] = [];
   const groupableIds = new Set(groupableL4.map((n) => n.id));
   // Remove old CONTAINS edges targeting groupable L4 nodes
   const outEdges: GraphEdge[] = edges.filter(
     (e) => !(e.kind === 'CONTAINS' && groupableIds.has(e.target)),
   );
 
-  for (const [capKey, members] of Array.from(capMembers.entries()).sort((a, b) => a[0].localeCompare(b[0]))) {
+  for (const [capKey, members] of Array.from(capMembers.entries()).sort((a, b) => compareCodeUnits(a[0], b[0]))) {
     const capId = `l3:capability:${capKey}`;
     const displayName = capDisplayName.get(capKey) ?? titleCase(capKey);
 
@@ -194,7 +221,7 @@ export function groupCapabilities(
     }
     let l2ParentId = systemId;
     let bestCount = -1;
-    for (const [pid, count] of Array.from(parentCounts.entries()).sort((a, b) => a[0].localeCompare(b[0]))) {
+    for (const [pid, count] of Array.from(parentCounts.entries()).sort((a, b) => compareCodeUnits(a[0], b[0]))) {
       if (count > bestCount || (count === bestCount && pid === 'l2:container:server-api')) {
         bestCount = count;
         l2ParentId = pid;
@@ -223,7 +250,7 @@ export function groupCapabilities(
     });
 
     for (const member of members) {
-      member.parentId = capId;
+      reParentMap.set(member.id, capId);
       outEdges.push({
         id: `edge:${capId}->${member.id}:CONTAINS`,
         source: capId,
@@ -233,5 +260,13 @@ export function groupCapabilities(
     }
   }
 
-  return { nodes: outNodes, edges: outEdges };
+  const finalNodes: GraphNode[] = [
+    ...nodes.map((n) => {
+      const nextParent = reParentMap.get(n.id);
+      return nextParent ? { ...n, parentId: nextParent } : n;
+    }),
+    ...outNodes,
+  ];
+
+  return { nodes: finalNodes, edges: outEdges };
 }

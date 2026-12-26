@@ -8,6 +8,7 @@ import {
   type GraphEdge,
   type GraphNode,
 } from '../ir.js';
+import { compareCodeUnits, makeEdge, relPath, slugify } from '../utils.js';
 
 export interface InfraExtractionResult {
   nodes: GraphNode[];
@@ -47,22 +48,6 @@ const EXTERNAL_SDK_PACKAGES: Array<{ match: RegExp; id: string; name: string }> 
   { match: /^@sendgrid\//, id: 'l1:external:sendgrid', name: 'SendGrid' },
 ];
 
-function slugify(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'unnamed';
-}
-
-function relPath(repoRoot: string, absPath: string): string {
-  return path.relative(repoRoot, absPath).split(path.sep).join('/');
-}
-
-function makeEdge(source: string, target: string, kind: GraphEdge['kind'], label?: string): GraphEdge {
-  const id = `edge:${source}->${target}:${kind}`;
-  return label ? { id, source, target, kind, label } : { id, source, target, kind };
-}
-
 function classifyDatastore(imageOrName: string): string | null {
   for (const entry of DATASTORE_PATTERNS) {
     if (entry.pattern.test(imageOrName)) {
@@ -82,14 +67,20 @@ function discoverPackageJsonFiles(repoRoot: string): string[] {
   const candidateDirs = ['packages', 'apps', 'services', 'web', 'frontend', 'client', 'backend', 'server', 'api'];
   for (const dirName of candidateDirs) {
     const dirPath = path.join(repoRoot, dirName);
-    if (!fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) continue;
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(dirPath);
+    } catch {
+      continue;
+    }
+    if (!st.isDirectory() || st.isSymbolicLink()) continue;
 
     const directPkg = path.join(dirPath, 'package.json');
     if (fs.existsSync(directPkg)) {
       results.push(directPkg);
     }
 
-    const entries = fs.readdirSync(dirPath, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    const entries = fs.readdirSync(dirPath, { withFileTypes: true }).sort((a, b) => compareCodeUnits(a.name, b.name));
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
       const nestedPkg = path.join(dirPath, entry.name, 'package.json');
@@ -99,7 +90,7 @@ function discoverPackageJsonFiles(repoRoot: string): string[] {
     }
   }
 
-  return Array.from(new Set(results)).sort((a, b) => a.localeCompare(b));
+  return Array.from(new Set(results)).sort(compareCodeUnits);
 }
 
 export function extractInfra(repoRoot: string, repoName: string, systemId: string): InfraExtractionResult {
@@ -157,7 +148,7 @@ export function extractInfra(repoRoot: string, repoName: string, systemId: strin
       const lineCount = raw.split('\n').length;
       const fileRef = { file: relPath(repoRoot, composePath), startLine: 1, endLine: lineCount };
 
-      const serviceNames = Object.keys(services).sort((a, b) => a.localeCompare(b));
+      const serviceNames = Object.keys(services).sort(compareCodeUnits);
       for (const svcName of serviceNames) {
         const svc = services[svcName] ?? {};
         const image = typeof svc.image === 'string' ? svc.image : '';

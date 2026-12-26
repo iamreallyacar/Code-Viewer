@@ -99,4 +99,81 @@ describe('Whole-Version Audit Regressions (Analyzer)', () => {
     expect(graph.nodes.some((n) => n.kind === 'seam' && n.id === 'l2:seam:openapi')).toBe(true);
     expect(graph.diagnostics.some((d) => d.code === 'OPENAPI_PARSE_ERROR')).toBe(true);
   });
+
+  it('prevents route ID collisions between dynamic and static segments', () => {
+    const repo = makeTempRepo({
+      'app/api/users/[id]/route.ts': `export async function GET() { return Response.json({}); }`,
+      'app/api/users/id/route.ts': `export async function GET() { return Response.json({}); }`,
+      'app/users/[id]/page.tsx': `export default function DynamicUser() { return null; }`,
+      'app/users/id/page.tsx': `export default function StaticUser() { return null; }`,
+    });
+    const graph = analyzeRepository(repo);
+    const apiEndpoints = graph.nodes.filter((n) => n.kind === 'api_endpoint');
+    const uiRoutes = graph.nodes.filter((n) => n.kind === 'ui_route');
+    expect(apiEndpoints).toHaveLength(2);
+    expect(uiRoutes).toHaveLength(2);
+    expect(new Set(apiEndpoints.map((n) => n.id)).size).toBe(2);
+    expect(new Set(uiRoutes.map((n) => n.id)).size).toBe(2);
+  });
+
+  it('preserves both Prisma and EF Core entities with the same name and merges external node metadata', () => {
+    const repo = makeTempRepo({
+      '.env.example': `STRIPE_SECRET_KEY=sk_test_123\n`,
+      'prisma/schema.prisma': `model User {\n  id String @id\n  email String @unique\n}\n`,
+      'src/lib/billing.ts': `import Stripe from 'stripe';\nexport function charge() { return new Stripe('k'); }\n`,
+      'backend/Api.csproj': `<Project Sdk="Microsoft.NET.Sdk.Web"><ItemGroup><PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="8.0.0" /></ItemGroup></Project>`,
+      'backend/Data/AppDbContext.cs': `public class AppDbContext : DbContext { public DbSet<User> Users { get; set; } }\npublic class User { public int Id { get; set; } }\n`,
+    });
+    const graph = analyzeRepository(repo);
+    const userEntities = graph.nodes.filter((n) => n.kind === 'db_entity' && n.name === 'User');
+    expect(userEntities).toHaveLength(2);
+    expect(new Set(userEntities.map((n) => n.id)).size).toBe(2);
+
+    const stripeNode = graph.nodes.find((n) => n.id === 'l1:external:stripe');
+    expect(stripeNode).toBeDefined();
+    expect(stripeNode!.contract.envVars).toContain('STRIPE_SECRET_KEY');
+    expect(stripeNode!.sourceRefs.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('handles long whitespace-heavy C# declarations without catastrophic backtracking', () => {
+    const longTokens = Array.from({ length: 28 }, (_, i) => `Token${i}`).join('   ');
+    const repo = makeTempRepo({
+      'Api/Api.csproj': `<Project Sdk="Microsoft.NET.Sdk.Web"></Project>`,
+      'Api/Services/SlowService.cs': `public class SlowService {\n  public ${longTokens};\n  public string Ok() { return "ok"; }\n}\n`,
+    });
+    const start = Date.now();
+    const graph = analyzeRepository(repo);
+    expect(Date.now() - start).toBeLessThan(2000);
+    const svc = graph.nodes.find((n) => n.name === 'SlowService');
+    expect(svc).toBeDefined();
+    expect(svc!.contract.exports).toContain('Ok');
+  });
+
+  it('propagates capability grouping across chained services regardless of order and without mutating inputs', () => {
+    const repo = makeTempRepo({
+      'backend/Api.csproj': `<Project Sdk="Microsoft.NET.Sdk.Web"></Project>`,
+      'backend/Services/ZLeafService.cs': `public class ZLeafService { public void Execute() {} }`,
+      'backend/Services/AMiddleService.cs': `public class AMiddleService { public AMiddleService(ZLeafService leaf) {} public void Run() {} }`,
+      'backend/Controllers/OrdersController.cs': `[ApiController]\n[Route("api/orders")]\npublic class OrdersController : ControllerBase { private readonly AMiddleService _mid; public OrdersController(AMiddleService mid) { _mid = mid; } [HttpGet] public string List() { _mid.Run(); return "ok"; } }`,
+    });
+    const graph = analyzeRepository(repo);
+    const ordersCap = graph.nodes.find((n) => n.kind === 'capability' && n.id === 'l3:capability:orders');
+    const mid = graph.nodes.find((n) => n.name === 'AMiddleService');
+    const leaf = graph.nodes.find((n) => n.name === 'ZLeafService');
+    expect(ordersCap).toBeDefined();
+    expect(mid?.parentId).toBe(ordersCap?.id);
+    expect(leaf?.parentId).toBe(ordersCap?.id);
+  });
+
+  it('does not create false-positive TESTS edges for generic /api prefixes', () => {
+    const repo = makeTempRepo({
+      'app/api/[id]/route.ts': `export async function GET() { return Response.json({}); }`,
+      'tests/unrelated.test.ts': `// mentions /api in a comment only\nimport { expect, it } from 'vitest';\nit('adds', () => { expect(1 + 1).toBe(2); });\n`,
+    });
+    const graph = analyzeRepository(repo);
+    const route = graph.nodes.find((n) => n.kind === 'api_endpoint' && n.contract.path === '/api/[id]');
+    expect(route).toBeDefined();
+    const testEdgesToRoute = graph.edges.filter((e) => e.kind === 'TESTS' && e.target === route!.id);
+    expect(testEdgesToRoute).toHaveLength(0);
+  });
 });

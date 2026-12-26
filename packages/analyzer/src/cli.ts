@@ -1,9 +1,22 @@
 #!/usr/bin/env node
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { analyzeRepository } from './analyze.js';
 import type { StrataGraph } from './ir.js';
 import { serializeGraph } from './serializer.js';
+
+function isValidStrataGraph(value: unknown): value is StrataGraph {
+  if (!value || typeof value !== 'object') return false;
+  const obj = value as Record<string, unknown>;
+  return (
+    typeof obj.schemaVersion === 'string' &&
+    typeof obj.repoName === 'string' &&
+    typeof obj.rootId === 'string' &&
+    Array.isArray(obj.nodes) &&
+    Array.isArray(obj.edges)
+  );
+}
 
 function sanitizeMermaidId(id: string): string {
   return id.replace(/[^a-zA-Z0-9_]/g, '_');
@@ -50,7 +63,7 @@ function writeFileAtomicNoSymlink(targetPath: string, content: string): void {
   }
 
   fs.mkdirSync(dir, { recursive: true });
-  const tmpPath = path.join(dir, `.strata-tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  const tmpPath = path.join(dir, `.strata-tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(8).toString('hex')}`);
   try {
     fs.writeFileSync(tmpPath, content, { encoding: 'utf8', flag: 'wx' });
     fs.renameSync(tmpPath, resolved);
@@ -141,8 +154,11 @@ function main(): void {
       const outPath = parseOutArg(args, 'DIAGRAMS/architecture.md');
 
       const raw = fs.readFileSync(path.resolve(graphPath), 'utf8');
-      const graph = JSON.parse(raw) as StrataGraph;
-      const markdown = renderArchitectureMarkdown(graph);
+      const parsed = JSON.parse(raw) as unknown;
+      if (!isValidStrataGraph(parsed)) {
+        throw new Error(`Invalid strata.graph.json schema in ${graphPath}`);
+      }
+      const markdown = renderArchitectureMarkdown(parsed);
 
       writeFileAtomicNoSymlink(outPath, markdown);
       console.log(`Wrote architecture diagram to ${outPath}`);

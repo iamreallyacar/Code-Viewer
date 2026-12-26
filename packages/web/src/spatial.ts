@@ -1,5 +1,7 @@
 import {
+  compareCodeUnits,
   computeBlastRadius,
+  FLOW_EDGE_KINDS,
   getDataLifecycleSubgraph,
   getExecutionFlowSubgraph,
   isBoundarySeamNode,
@@ -304,7 +306,7 @@ function packSiblings(
 }
 
 export function computeSpatialLayout(graph: StrataGraph, mode: SpatialMode): SpatialLayout {
-  const sortedNodes = [...graph.nodes].sort((a, b) => a.id.localeCompare(b.id));
+  const sortedNodes = [...graph.nodes].sort((a, b) => compareCodeUnits(a.id, b.id));
   const nodeMap = new Map(sortedNodes.map((n) => [n.id, n]));
   const childrenByParent = new Map<string, GraphNode[]>();
   const roots: GraphNode[] = [];
@@ -600,7 +602,7 @@ export function computeTerritoryHulls(
       const lvl = levelToNumber(n.abstractionLevel);
       return lvl <= 3 && (childrenByParent.get(n.id)?.length ?? 0) > 0;
     })
-    .sort((a, b) => levelToNumber(a.abstractionLevel) - levelToNumber(b.abstractionLevel) || a.id.localeCompare(b.id));
+    .sort((a, b) => levelToNumber(a.abstractionLevel) - levelToNumber(b.abstractionLevel) || compareCodeUnits(a.id, b.id));
 
   for (const node of containerNodes) {
     const levelNum = levelToNumber(node.abstractionLevel) as 1 | 2 | 3;
@@ -962,8 +964,15 @@ function finalizePerspectiveLayout(
   unconnectedNodes: GraphNode[],
   mainMaxY: number,
   hopRings?: HopRingGuide[],
+  includedNodeIds?: Set<string>,
 ): SpatialLayout {
-  const sortedNodes = [...graph.nodes].sort((a, b) => a.id.localeCompare(b.id));
+  const sourceNodes = includedNodeIds
+    ? graph.nodes.filter((n) => includedNodeIds.has(n.id))
+    : graph.nodes;
+  const sortedNodes = [...sourceNodes].sort((a, b) => compareCodeUnits(a.id, b.id));
+  const filteredPositions = includedNodeIds
+    ? new Map(Array.from(positions.entries()).filter(([id]) => includedNodeIds.has(id)))
+    : positions;
   const childrenByParent = new Map<string, number>();
   for (const n of sortedNodes) {
     if (n.parentId) {
@@ -976,7 +985,7 @@ function finalizePerspectiveLayout(
     const sortedUnconnected = [...unconnectedNodes].sort(
       (a, b) =>
         levelToNumber(a.abstractionLevel) - levelToNumber(b.abstractionLevel) ||
-        a.id.localeCompare(b.id),
+        compareCodeUnits(a.id, b.id),
     );
     const cols = Math.min(10, Math.max(4, Math.ceil(Math.sqrt(sortedUnconnected.length * 2))));
     const cellX = 110;
@@ -991,7 +1000,7 @@ function finalizePerspectiveLayout(
     sortedUnconnected.forEach((node, idx) => {
       const col = idx % cols;
       const row = Math.floor(idx / cols);
-      positions.set(node.id, {
+      filteredPositions.set(node.id, {
         x: Math.round((startX + col * cellX) * 100) / 100,
         y: Math.round((bandTop + 42 + row * cellY) * 100) / 100,
       });
@@ -1009,7 +1018,7 @@ function finalizePerspectiveLayout(
   }
 
   const spatialNodes: SpatialNodeLayout[] = sortedNodes.map((node) => {
-    const pos = positions.get(node.id) ?? { x: 0, y: 0 };
+    const pos = filteredPositions.get(node.id) ?? { x: 0, y: 0 };
     const levelNum = levelToNumber(node.abstractionLevel);
     const inBand = unconnectedBand?.nodeIds.has(node.id) ?? false;
     const radius = inBand ? 9 : levelNum === 1 ? 22 : levelNum === 2 ? 18 : levelNum === 3 ? 15 : 13;
@@ -1047,7 +1056,7 @@ function finalizePerspectiveLayout(
     mode,
     nodes: spatialNodes,
     nodeById,
-    positions,
+    positions: filteredPositions,
     tethers: [],
     bounds: {
       minX,
@@ -1114,7 +1123,7 @@ export function computePerspectiveLayout(
     let mainMaxY = 80;
 
     colKeys.forEach((colKey, colIdx) => {
-      const colNodes = columns.get(colKey)!.sort((a, b) => a.id.localeCompare(b.id));
+      const colNodes = columns.get(colKey)!.sort((a, b) => compareCodeUnits(a.id, b.id));
       const x = -totalWidth / 2 + colIdx * colSpacing;
       const startY = -((colNodes.length - 1) * rowSpacing) / 2;
       colNodes.forEach((node, rowIdx) => {
@@ -1158,9 +1167,9 @@ export function computePerspectiveLayout(
       }
     }
 
-    entities.sort((a, b) => a.id.localeCompare(b.id));
-    readers.sort((a, b) => a.id.localeCompare(b.id));
-    writers.sort((a, b) => a.id.localeCompare(b.id));
+    entities.sort((a, b) => compareCodeUnits(a.id, b.id));
+    readers.sort((a, b) => compareCodeUnits(a.id, b.id));
+    writers.sort((a, b) => compareCodeUnits(a.id, b.id));
 
     const rowSpacing = 82;
     let mainMaxY = 80;
@@ -1195,7 +1204,7 @@ export function computePerspectiveLayout(
 
     // Compute exact shortest hop distances for upstream & downstream
     const depEdges = graph.edges.filter(
-      (e) => e.kind !== 'CONTAINS' && e.kind !== 'TESTS' && nodeById.has(e.source) && nodeById.has(e.target),
+      (e) => FLOW_EDGE_KINDS.has(e.kind) && nodeById.has(e.source) && nodeById.has(e.target),
     );
     const outgoing = new Map<string, string[]>();
     const incoming = new Map<string, string[]>();
@@ -1259,7 +1268,7 @@ export function computePerspectiveLayout(
       const r = h * ringStep;
       hopRings.push({ hop: h, radius: r });
 
-      const ups = (upByHop.get(h) ?? []).sort((a, b) => a.id.localeCompare(b.id));
+      const ups = (upByHop.get(h) ?? []).sort((a, b) => compareCodeUnits(a.id, b.id));
       ups.forEach((node, idx) => {
         const angle = Math.PI * 0.65 + ((idx + 0.5) / ups.length) * Math.PI * 0.7;
         positions.set(node.id, {
@@ -1268,7 +1277,7 @@ export function computePerspectiveLayout(
         });
       });
 
-      const downs = (downByHop.get(h) ?? []).sort((a, b) => a.id.localeCompare(b.id));
+      const downs = (downByHop.get(h) ?? []).sort((a, b) => compareCodeUnits(a.id, b.id));
       downs.forEach((node, idx) => {
         const angle = -Math.PI * 0.35 + ((idx + 0.5) / downs.length) * Math.PI * 0.7;
         positions.set(node.id, {
@@ -1282,16 +1291,15 @@ export function computePerspectiveLayout(
     const unconnected = options.isolateImpact
       ? []
       : graph.nodes.filter((n) => !activeIds.has(n.id));
-    const layout = finalizePerspectiveLayout(graph, options.mode, positions, unconnected, mainMaxY, hopRings);
-    if (options.isolateImpact) {
-      const filteredNodes = layout.nodes.filter((n) => activeIds.has(n.node.id));
-      return {
-        ...layout,
-        nodes: filteredNodes,
-        nodeById: new Map(filteredNodes.map((n) => [n.node.id, n])),
-      };
-    }
-    return layout;
+    return finalizePerspectiveLayout(
+      graph,
+      options.mode,
+      positions,
+      unconnected,
+      mainMaxY,
+      hopRings,
+      options.isolateImpact ? activeIds : undefined,
+    );
   }
 
   // Default Contracts & Blast Radius (no node selected): seam-centered layout
@@ -1323,9 +1331,9 @@ export function computePerspectiveLayout(
     }
   }
 
-  seams.sort((a, b) => a.id.localeCompare(b.id));
-  leftNodes.sort((a, b) => a.id.localeCompare(b.id));
-  rightNodes.sort((a, b) => a.id.localeCompare(b.id));
+  seams.sort((a, b) => compareCodeUnits(a.id, b.id));
+  leftNodes.sort((a, b) => compareCodeUnits(a.id, b.id));
+  rightNodes.sort((a, b) => compareCodeUnits(a.id, b.id));
 
   const rowSpacing = 80;
   let mainMaxY = 80;

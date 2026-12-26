@@ -10,6 +10,7 @@ import {
 } from '../ir.js';
 import type { PrismaEntityInfo } from './prisma.js';
 import type { FrontendHttpCall } from '../stitcher.js';
+import { compareCodeUnits, EXTERNAL_SDKS, makeEdge, relPath, shortHash, SKIP_DIRS, slugify, slugifyUnique } from '../utils.js';
 
 export interface TypeScriptExtractionResult {
   nodes: GraphNode[];
@@ -19,22 +20,6 @@ export interface TypeScriptExtractionResult {
   serverContainerId: string | null;
   httpCalls: FrontendHttpCall[];
 }
-
-const SKIP_DIRS = new Set([
-  'node_modules',
-  '.git',
-  '.next',
-  'dist',
-  'build',
-  'coverage',
-  '.turbo',
-  '.vercel',
-  'out',
-  'public',
-  'static',
-  'vendor',
-  'wwwroot',
-]);
 
 const MAX_TS_FILE_BYTES = 512 * 1024;
 
@@ -62,42 +47,6 @@ const PRISMA_WRITE_OPS = new Set([
   'deleteMany',
 ]);
 
-const EXTERNAL_SDKS: Array<{ match: RegExp; id: string; name: string }> = [
-  { match: /^stripe(\/|$)/, id: 'l1:external:stripe', name: 'Stripe' },
-  { match: /^@aws-sdk\//, id: 'l1:external:aws', name: 'AWS' },
-  { match: /^@sentry\//, id: 'l1:external:sentry', name: 'Sentry' },
-  { match: /^resend(\/|$)/, id: 'l1:external:resend', name: 'Resend' },
-  { match: /^twilio(\/|$)/, id: 'l1:external:twilio', name: 'Twilio' },
-  { match: /^openai(\/|$)/, id: 'l1:external:openai', name: 'OpenAI' },
-  { match: /^@sendgrid\//, id: 'l1:external:sendgrid', name: 'SendGrid' },
-];
-
-function slugify(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'unnamed';
-}
-
-function slugifyUnique(value: string): string {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < value.length; i++) {
-    h ^= value.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  const hash = (h >>> 0).toString(36).slice(0, 6);
-  return `${slugify(value)}-${hash}`;
-}
-
-function relPath(repoRoot: string, absPath: string): string {
-  return path.relative(repoRoot, absPath).split(path.sep).join('/');
-}
-
-function makeEdge(source: string, target: string, kind: GraphEdge['kind'], label?: string): GraphEdge {
-  const id = `edge:${source}->${target}:${kind}`;
-  return label ? { id, source, target, kind, label } : { id, source, target, kind };
-}
-
 function discoverSourceFiles(repoRoot: string): string[] {
   const results: string[] = [];
 
@@ -108,7 +57,7 @@ function discoverSourceFiles(repoRoot: string): string[] {
     } catch {
       return;
     }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
+    entries.sort((a, b) => compareCodeUnits(a.name, b.name));
     for (const entry of entries) {
       if (SKIP_DIRS.has(entry.name)) continue;
       const fullPath = path.join(dir, entry.name);
@@ -136,7 +85,7 @@ function discoverSourceFiles(repoRoot: string): string[] {
   }
 
   walk(repoRoot);
-  return results.sort((a, b) => a.localeCompare(b));
+  return results.sort(compareCodeUnits);
 }
 
 function normalizeRouteSegments(segments: string[]): string {
@@ -579,7 +528,12 @@ export function extractTypeScript(
 
     if (routeInfo?.type === 'app_page' || routeInfo?.type === 'pages_page') {
       hasClientNodes = true;
-      const nodeId = `l4:ui:${slugify(routeInfo.routePath === '/' ? 'home' : routeInfo.routePath)}`;
+      const baseNodeId = `l4:ui:${slugify(routeInfo.routePath === '/' ? 'home' : routeInfo.routePath)}`;
+      const existingAtBase = nodes.get(baseNodeId);
+      const nodeId =
+        existingAtBase && existingAtBase.contract.path !== routeInfo.routePath
+          ? `${baseNodeId}-${shortHash(routeInfo.routePath)}`
+          : baseNodeId;
       addNode({
         id: nodeId,
         name: `Page ${routeInfo.routePath}`,
@@ -611,7 +565,12 @@ export function extractTypeScript(
       }
 
       for (const verb of verbs) {
-        const nodeId = `l4:api:${verb.toLowerCase()}-${slugify(routeInfo.routePath)}`;
+        const baseNodeId = `l4:api:${verb.toLowerCase()}-${slugify(routeInfo.routePath)}`;
+        const existingAtBase = nodes.get(baseNodeId);
+        const nodeId =
+          existingAtBase && existingAtBase.contract.path !== routeInfo.routePath
+            ? `${baseNodeId}-${shortHash(routeInfo.routePath)}`
+            : baseNodeId;
         addNode({
           id: nodeId,
           name: `${verb} ${routeInfo.routePath}`,

@@ -7,6 +7,7 @@ import {
   type GraphEdge,
   type GraphNode,
 } from '../ir.js';
+import { compareCodeUnits, makeEdge, relPath, SKIP_DIRS, slugify } from '../utils.js';
 
 export interface PrismaEntityInfo {
   id: string;
@@ -23,24 +24,6 @@ export interface PrismaExtractionResult {
   ormSeamId: string | null;
 }
 
-const SKIP_DIRS = new Set(['node_modules', '.git', '.next', 'dist', 'build', 'coverage', '.turbo']);
-
-function slugify(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'unnamed';
-}
-
-function relPath(repoRoot: string, absPath: string): string {
-  return path.relative(repoRoot, absPath).split(path.sep).join('/');
-}
-
-function makeEdge(source: string, target: string, kind: GraphEdge['kind'], label?: string): GraphEdge {
-  const id = `edge:${source}->${target}:${kind}`;
-  return label ? { id, source, target, kind, label } : { id, source, target, kind };
-}
-
 function discoverPrismaSchemas(repoRoot: string): string[] {
   const results: string[] = [];
 
@@ -52,7 +35,7 @@ function discoverPrismaSchemas(repoRoot: string): string[] {
     } catch {
       return;
     }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
+    entries.sort((a, b) => compareCodeUnits(a.name, b.name));
     for (const entry of entries) {
       if (SKIP_DIRS.has(entry.name)) continue;
       const fullPath = path.join(dir, entry.name);
@@ -65,7 +48,7 @@ function discoverPrismaSchemas(repoRoot: string): string[] {
   }
 
   walk(repoRoot, 0);
-  return results.sort((a, b) => a.localeCompare(b));
+  return results.sort(compareCodeUnits);
 }
 
 function mapProviderToDatastore(provider: string): { id: string; name: string; protocol: string } | null {

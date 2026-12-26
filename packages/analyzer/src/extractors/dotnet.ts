@@ -7,24 +7,13 @@ import {
   type GraphEdge,
   type GraphNode,
 } from '../ir.js';
+import { compareCodeUnits, makeEdge, relPath, shortHash, SKIP_DIRS, slugify } from '../utils.js';
 
 export interface DotNetExtractionResult {
   nodes: GraphNode[];
   edges: GraphEdge[];
   diagnostics: Diagnostic[];
 }
-
-const SKIP_DIRS = new Set([
-  'node_modules',
-  '.git',
-  'bin',
-  'obj',
-  'dist',
-  'build',
-  'coverage',
-  '.vs',
-  '.idea',
-]);
 
 const EF_READ_OPS = new Set([
   'Find',
@@ -71,22 +60,6 @@ const EF_WRITE_OPS = new Set([
   'ExecuteDelete',
   'ExecuteDeleteAsync',
 ]);
-
-function slugify(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'unnamed';
-}
-
-function relPath(repoRoot: string, absPath: string): string {
-  return path.relative(repoRoot, absPath).split(path.sep).join('/');
-}
-
-function makeEdge(source: string, target: string, kind: GraphEdge['kind'], label?: string): GraphEdge {
-  const id = `edge:${source}->${target}:${kind}`;
-  return label ? { id, source, target, kind, label } : { id, source, target, kind };
-}
 
 function stripComments(source: string): string {
   // Preserve line numbers without creating massive space runs that cause regex backtracking
@@ -157,7 +130,7 @@ function discoverDotNetFiles(repoRoot: string): DiscoveredDotNetFiles {
     } catch {
       return;
     }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
+    entries.sort((a, b) => compareCodeUnits(a.name, b.name));
     for (const entry of entries) {
       if (SKIP_DIRS.has(entry.name)) continue;
       const fullPath = path.join(dir, entry.name);
@@ -187,9 +160,9 @@ function discoverDotNetFiles(repoRoot: string): DiscoveredDotNetFiles {
 
   walk(repoRoot);
   return {
-    csprojFiles: csprojFiles.sort((a, b) => a.localeCompare(b)),
-    slnFiles: slnFiles.sort((a, b) => a.localeCompare(b)),
-    csFiles: csFiles.sort((a, b) => a.localeCompare(b)),
+    csprojFiles: csprojFiles.sort(compareCodeUnits),
+    slnFiles: slnFiles.sort(compareCodeUnits),
+    csFiles: csFiles.sort(compareCodeUnits),
   };
 }
 
@@ -226,8 +199,8 @@ function parseCsproj(repoRoot: string, filePath: string): CsprojInfo {
     rel: relPath(repoRoot, filePath),
     isWeb,
     isTest,
-    packages: Array.from(new Set(packages)).sort((a, b) => a.localeCompare(b)),
-    projectRefs: Array.from(new Set(projectRefs)).sort((a, b) => a.localeCompare(b)),
+    packages: Array.from(new Set(packages)).sort(compareCodeUnits),
+    projectRefs: Array.from(new Set(projectRefs)).sort(compareCodeUnits),
   };
 }
 
@@ -238,11 +211,6 @@ function joinRoute(prefix: string, suffix: string): string {
   if (!cleanPrefix) return '/' + cleanSuffix;
   if (!cleanSuffix) return '/' + cleanPrefix;
   return '/' + cleanPrefix + '/' + cleanSuffix;
-}
-
-interface ParsedDbSet {
-  entityName: string;
-  propName: string;
 }
 
 interface ParsedClass {
@@ -466,9 +434,9 @@ export function extractDotNet(
       addEdge(makeEdge(efSeamId, datastoreId, 'WRITES_ENTITY', 'EF Core'));
     }
 
-    const uniqueEntities = Array.from(new Set(dbSetByProp.values())).sort((a, b) => a.localeCompare(b));
+    const uniqueEntities = Array.from(new Set(dbSetByProp.values())).sort(compareCodeUnits);
     for (const entityName of uniqueEntities) {
-      const entityId = `l4:entity:${slugify(entityName)}`;
+      const entityId = `l4:entity:ef-${slugify(entityName)}`;
       entityIdByName.set(entityName, entityId);
       const modelCls = classByName.get(entityName);
       const fields: string[] = [];
@@ -499,8 +467,7 @@ export function extractDotNet(
     }
   }
 
-  // 2. Map interfaces to concrete service classes (e.g. ISchedulingService -> SchedulingService)
-  const concreteByInterface = new Map<string, ParsedClass>();
+  // 2. Collect concrete service & validator classes
   const serviceClasses: ParsedClass[] = [];
 
   for (const cls of allClasses) {
@@ -512,12 +479,6 @@ export function extractDotNet(
     const isEntity = entityIdByName.has(cls.name);
 
     if (isController || isDbContext || isEntity) continue;
-
-    for (const base of cls.bases) {
-      if (/^I[A-Z]/.test(base)) {
-        concreteByInterface.set(base, cls);
-      }
-    }
 
     const isServiceOrValidator =
       /(Service|Validator|Engine|Policy|Rule|Handler|Repository|Manager|Calculator)$/i.test(cls.name) ||
@@ -543,12 +504,12 @@ export function extractDotNet(
 
     const ef = detectEfTouches(cls.body, dbSetByProp);
     const sideEffects = emptySideEffects();
-    sideEffects.readsDb = Array.from(ef.reads).sort((a, b) => a.localeCompare(b));
-    sideEffects.writesDb = Array.from(ef.writes).sort((a, b) => a.localeCompare(b));
+    sideEffects.readsDb = Array.from(ef.reads).sort(compareCodeUnits);
+    sideEffects.writesDb = Array.from(ef.writes).sort(compareCodeUnits);
 
-    // Extract public method names
+    // Extract public method names (linear-time, no overlapping whitespace quantifiers)
     const exports: string[] = [];
-    const methodRe = /public\s+(?:async\s+)?(?:virtual\s+)?(?:override\s+)?[A-Za-z_][A-Za-z0-9_<>.?,\s]*\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
+    const methodRe = /public[ \t]+(?:(?:async|virtual|override|static|sealed)[ \t]+)*[A-Za-z_][A-Za-z0-9_<>.?, ]*[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(/g;
     let mm: RegExpExecArray | null;
     while ((mm = methodRe.exec(cls.body)) !== null) {
       if (mm[1] && mm[1] !== cls.name) exports.push(mm[1]);
@@ -562,7 +523,7 @@ export function extractDotNet(
       parentId: apiContainerId,
       contract: {
         summary: isValidator ? `C# domain validator (${cls.rel})` : `C# service (${cls.rel})`,
-        exports: Array.from(new Set(exports)).sort((a, b) => a.localeCompare(b)),
+        exports: Array.from(new Set(exports)).sort(compareCodeUnits),
       },
       sideEffects,
       metrics: emptyMetrics(),
@@ -639,10 +600,15 @@ export function extractDotNet(
 
         const ef = detectEfTouches(methodBody, dbSetByProp);
         const sideEffects = emptySideEffects();
-        sideEffects.readsDb = Array.from(ef.reads).sort((a, b) => a.localeCompare(b));
-        sideEffects.writesDb = Array.from(ef.writes).sort((a, b) => a.localeCompare(b));
+        sideEffects.readsDb = Array.from(ef.reads).sort(compareCodeUnits);
+        sideEffects.writesDb = Array.from(ef.writes).sort(compareCodeUnits);
 
-        const nodeId = `l4:api:dotnet-${verb.toLowerCase()}-${slugify(fullPath)}`;
+        const baseNodeId = `l4:api:dotnet-${verb.toLowerCase()}-${slugify(fullPath)}`;
+        const existingAtBase = nodes.get(baseNodeId);
+        const nodeId =
+          existingAtBase && existingAtBase.contract.path !== fullPath
+            ? `${baseNodeId}-${shortHash(fullPath)}`
+            : baseNodeId;
         hasApiEndpoints = true;
 
         addNode({
@@ -725,7 +691,12 @@ export function extractDotNet(
       const fullPath = joinRoute(prefix, rawRoute);
       const line = lineNumberAt(pf.stripped, mm.index);
 
-      const nodeId = `l4:api:dotnet-${verb.toLowerCase()}-${slugify(fullPath)}`;
+      const baseNodeId = `l4:api:dotnet-${verb.toLowerCase()}-${slugify(fullPath)}`;
+      const existingAtBase = nodes.get(baseNodeId);
+      const nodeId =
+        existingAtBase && existingAtBase.contract.path !== fullPath
+          ? `${baseNodeId}-${shortHash(fullPath)}`
+          : baseNodeId;
       hasApiEndpoints = true;
 
       addNode({
@@ -759,7 +730,7 @@ export function extractDotNet(
         summary: webProject
           ? `.NET project ${webProject.name} (${webProject.rel})`
           : 'ASP.NET Core backend API',
-        dependencies: webProject?.packages ?? Array.from(allPackages).sort((a, b) => a.localeCompare(b)),
+        dependencies: webProject?.packages ?? Array.from(allPackages).sort(compareCodeUnits),
       },
       sideEffects: emptySideEffects(),
       metrics: emptyMetrics(),

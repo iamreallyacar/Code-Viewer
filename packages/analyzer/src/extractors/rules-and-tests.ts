@@ -6,37 +6,9 @@ import {
   type GraphEdge,
   type GraphNode,
 } from '../ir.js';
+import { compareCodeUnits, relPath, SKIP_DIRS, slugify } from '../utils.js';
 
 export type TestCategory = 'unit' | 'integration' | 'e2e';
-
-const SKIP_DIRS = new Set([
-  'node_modules',
-  '.git',
-  '.next',
-  'dist',
-  'build',
-  'coverage',
-  '.turbo',
-  '.vercel',
-  'out',
-  'bin',
-  'obj',
-  '.vs',
-  '.idea',
-]);
-
-function slugify(value: string): string {
-  return (
-    value
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'unnamed'
-  );
-}
-
-function relPath(repoRoot: string, absPath: string): string {
-  return path.relative(repoRoot, absPath).split(path.sep).join('/');
-}
 
 function stripExtension(filePath: string): string {
   return filePath.replace(/\.(ts|tsx|js|jsx|mjs|cjs|cs)$/i, '');
@@ -82,7 +54,7 @@ function discoverTestFiles(repoRoot: string): string[] {
     } catch {
       return;
     }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
+    entries.sort((a, b) => compareCodeUnits(a.name, b.name));
     for (const entry of entries) {
       if (SKIP_DIRS.has(entry.name)) continue;
       const fullPath = path.join(dir, entry.name);
@@ -106,7 +78,7 @@ function discoverTestFiles(repoRoot: string): string[] {
   }
 
   walk(repoRoot);
-  return results.sort((a, b) => a.localeCompare(b));
+  return results.sort(compareCodeUnits);
 }
 
 export function classifyTestFile(relFile: string, content: string): TestCategory {
@@ -138,10 +110,6 @@ function extractRelativeImportTargets(repoRoot: string, absTestFile: string, con
     targets.add(stripExtension(resolved).replace(/\/index$/, ''));
   }
   return targets;
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function normalizeRouteLiteral(route: string): string {
@@ -308,11 +276,21 @@ export function enrichRulesAndVerification(
           }
         }
 
-        // Match 2: Route path literal match (E2E / API tests)
+        // Match 2: Route path literal match (E2E / API tests) with boundary check
+        // Exclude generic prefixes like /api or /v1 that cause false-positive matches.
         if (!matched && matcher.routePath) {
-          const literalPrefix = matcher.routePath.split('/:param')[0] ?? matcher.routePath;
-          if (literalPrefix.length >= 2 && content.includes(literalPrefix)) {
-            matched = true;
+          const literalPrefix = (matcher.routePath.split('/:param')[0] ?? matcher.routePath).replace(/\/+$/, '');
+          const segments = literalPrefix.split('/').filter(Boolean);
+          const isGenericPrefix =
+            segments.length === 0 ||
+            (segments.length === 1 && /^(api|v\d+)$/i.test(segments[0]!)) ||
+            (segments.length === 2 && /^api$/i.test(segments[0]!) && /^v\d+$/i.test(segments[1]!));
+          if (!isGenericPrefix && literalPrefix.length >= 2) {
+            const escaped = literalPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const boundaryRe = new RegExp(`(?<=^|['"\`\\s(/])${escaped}(?=$|['"\`\\s/?#)])`);
+            if (boundaryRe.test(content)) {
+              matched = true;
+            }
           }
         }
 

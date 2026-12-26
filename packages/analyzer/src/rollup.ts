@@ -1,4 +1,5 @@
 import type { EdgeKind, GraphEdge, GraphNode } from './ir.js';
+import { compareCodeUnits } from './utils.js';
 
 function getAncestors(nodeId: string, nodeById: Map<string, GraphNode>): string[] {
   const chain: string[] = [];
@@ -98,7 +99,7 @@ export function rollupEdges(nodes: GraphNode[], edges: GraphEdge[]): GraphEdge[]
 
   const rolledUp: GraphEdge[] = [...edges];
   for (const bucket of buckets.values()) {
-    const names = Array.from(bucket.targetNames).sort((a, b) => a.localeCompare(b));
+    const names = Array.from(bucket.targetNames).sort(compareCodeUnits);
     const preview = names.slice(0, 3).join(', ') + (names.length > 3 ? ', …' : '');
     const label = `${kindVerb(bucket.kind)}: ${preview}${bucket.count > 1 ? ` (${bucket.count})` : ''}`;
     rolledUp.push({

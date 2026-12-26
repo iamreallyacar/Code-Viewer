@@ -1,5 +1,6 @@
 import type { Diagnostic, GraphEdge, GraphNode, SourceRef } from './ir.js';
 import type { OpenApiOperationInfo } from './extractors/openapi.js';
+import { makeEdge } from './utils.js';
 
 export interface FrontendHttpCall {
   sourceNodeId: string;
@@ -25,11 +26,6 @@ export function normalizeCanonicalRoute(rawPath: string): string {
 
   if (!cleaned.startsWith('/')) cleaned = '/' + cleaned;
   return cleaned.toLowerCase();
-}
-
-function makeEdge(source: string, target: string, kind: GraphEdge['kind'], label?: string): GraphEdge {
-  const id = `edge:${source}->${target}:${kind}`;
-  return label ? { id, source, target, kind, label } : { id, source, target, kind };
 }
 
 export function stitchCrossLanguageSeams(

@@ -9,6 +9,7 @@ import {
   type GraphNode,
   type SourceRef,
 } from '../ir.js';
+import { compareCodeUnits, makeEdge, relPath, shortHash, SKIP_DIRS, slugify as baseSlugify } from '../utils.js';
 
 export interface OpenApiOperationInfo {
   nodeId: string;
@@ -24,33 +25,10 @@ export interface OpenApiExtractionResult {
   operations: OpenApiOperationInfo[];
 }
 
-const SKIP_DIRS = new Set([
-  'node_modules',
-  '.git',
-  'dist',
-  'build',
-  'bin',
-  'obj',
-  '.next',
-  'coverage',
-]);
-
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
 
 function slugify(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'root';
-}
-
-function relPath(repoRoot: string, absPath: string): string {
-  return path.relative(repoRoot, absPath).split(path.sep).join('/');
-}
-
-function makeEdge(source: string, target: string, kind: GraphEdge['kind'], label?: string): GraphEdge {
-  const id = `edge:${source}->${target}:${kind}`;
-  return label ? { id, source, target, kind, label } : { id, source, target, kind };
+  return baseSlugify(value, 'root');
 }
 
 function discoverOpenApiFiles(repoRoot: string): string[] {
@@ -63,7 +41,7 @@ function discoverOpenApiFiles(repoRoot: string): string[] {
     } catch {
       return;
     }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
+    entries.sort((a, b) => compareCodeUnits(a.name, b.name));
     for (const entry of entries) {
       if (SKIP_DIRS.has(entry.name)) continue;
       const fullPath = path.join(dir, entry.name);
@@ -94,7 +72,7 @@ function discoverOpenApiFiles(repoRoot: string): string[] {
   }
 
   walk(repoRoot);
-  return results.sort((a, b) => a.localeCompare(b));
+  return results.sort(compareCodeUnits);
 }
 
 interface RawOpenApiSpec {
@@ -149,19 +127,14 @@ export function extractOpenApi(repoRoot: string, systemId: string): OpenApiExtra
     specRefs.push({ file: rel, startLine: 1, endLine: raw.split(/\r?\n/).length });
     if (parsed.info?.title) titles.push(parsed.info.title);
 
-    for (const [routePath, pathItem] of Object.entries(parsed.paths).sort((a, b) => a[0].localeCompare(b[0]))) {
+    for (const [routePath, pathItem] of Object.entries(parsed.paths).sort((a, b) => compareCodeUnits(a[0], b[0]))) {
       if (!pathItem || typeof pathItem !== 'object') continue;
       for (const methodKey of HTTP_METHODS) {
         const op = pathItem[methodKey] as Record<string, unknown> | undefined;
         if (!op || typeof op !== 'object') continue;
 
         const verb = methodKey.toUpperCase();
-        let h = 2166136261 >>> 0;
-        for (let i = 0; i < routePath.length; i++) {
-          h ^= routePath.charCodeAt(i);
-          h = Math.imul(h, 16777619);
-        }
-        const routeHash = (h >>> 0).toString(36).slice(0, 6);
+        const routeHash = shortHash(routePath);
         const nodeId = `l4:contract:${methodKey}-${slugify(routePath)}-${routeHash}`;
         const sourceRef: SourceRef = { file: rel, startLine: 1, endLine: 1 };
 
@@ -180,7 +153,7 @@ export function extractOpenApi(repoRoot: string, systemId: string): OpenApiExtra
 
         const outputs: string[] = [];
         if (op.responses && typeof op.responses === 'object') {
-          for (const code of Object.keys(op.responses).sort((a, b) => a.localeCompare(b))) {
+          for (const code of Object.keys(op.responses).sort(compareCodeUnits)) {
             outputs.push(`HTTP ${code}`);
           }
         }

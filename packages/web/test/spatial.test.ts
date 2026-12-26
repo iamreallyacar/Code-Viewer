@@ -425,6 +425,9 @@ describe('v3 Perspective-Driven Layouts & Strict Edge Ownership', () => {
     expect(isolated.nodes.length).toBeLessThan(richGraph.nodes.length);
     expect(isolated.nodeById.has('l4:api:checkout')).toBe(true);
     expect(isolated.nodeById.has('l1:datastore:postgres')).toBe(false);
+    expect(isolated.positions.has('l4:api:checkout')).toBe(true);
+    expect(isolated.positions.has('l1:datastore:postgres')).toBe(false);
+    expect(isolated.positions.size).toBe(isolated.nodes.length);
   });
 
   it('computes dynamic fit zoom that scales down for wide graphs', () => {
